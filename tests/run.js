@@ -204,6 +204,7 @@ test("lip sync: voice analysis becomes VRM mouth shapes, never NaN, never overdr
 const VRM_BONES = new Set(["hips", "spine", "chest", "neck", "head", ...["left", "right"].flatMap((s) => [
   "Shoulder", "UpperArm", "LowerArm", "Hand", "UpperLeg", "LowerLeg", "Foot",
   ...["Index", "Middle", "Ring", "Little"].flatMap((f) => ["Proximal", "Intermediate", "Distal"].map((j) => f + j)),
+  "ThumbMetacarpal", "ThumbProximal", "ThumbDistal",
 ].map((b) => s + b))]);
 function checkFrame(f, what) {
   for (const [bone, r] of [...Object.entries(f.add), ...Object.entries(f.abs)]) {
@@ -238,7 +239,8 @@ test("poses: walking and sitting stay on the ground for any leg proportions", ()
       const f = Poses.walkFrame(t, body);
       checkFrame(f, "walk");
       const lowest = Math.max(ankleDrop(f, "left"), ankleDrop(f, "right"));
-      assert.ok(Math.abs(full + f.hips[1] - lowest) < 1e-9, "one foot is always on the ground");
+      const lift = full + f.hips[1] - lowest;
+      assert.ok(lift > -1e-9 && lift < 0.006, "one foot is always on the ground");
     }
     for (let s = 0; s <= 1.0001; s += 0.05) {
       const f = Poses.sitFrame(Math.min(1, s), body);

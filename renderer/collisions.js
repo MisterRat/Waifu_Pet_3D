@@ -25,6 +25,7 @@
   const WAYS = [[0, 1, 0], [0, 0, 1], [1, 0, 0], [0, 1, 1], [0, 2, 1], [1, 1, 0], [1, 0, 1], [1, 1, 1]].map((v) => v.map((x) => x / Math.hypot(...v)));
   // Spring bones that are part of the body, not something that hangs from it
   const BODY = /bust|breast|boob|mune|oppai|胸|乳/i;
+  const ASIDES = [[1, 0, 0]];
   const FINGERS = ["Index", "Middle", "Ring", "Little"];
 
   class Collisions {
@@ -38,6 +39,7 @@
       this.addGround();
       this._q = new K.Quaternion();
       this._q2 = new K.Quaternion();
+      this._q3 = new K.Quaternion();
       this._v = new K.Vector3();
       this._n = new K.Vector3();
       this._d = new K.Vector3();
@@ -66,7 +68,7 @@
       }
       const [tp, td] = [raw("ThumbProximal"), raw("ThumbDistal")];
       if (tp && td) points.push({ from: tp, to: td, t: 0.5, r: 0.014 }, { from: tp, to: td, t: 1.6, r: 0.012 });
-      return { upper, lower, hand, side: side === "left" ? 1 : -1, points: points.map((p) => ({ ...p, p: new K.Vector3() })), way: null, rest: new K.Vector3(), held: new K.Quaternion(), off: new K.Vector3(), want: new K.Vector3() };
+      return { upper, lower, hand, side: side === "left" ? 1 : -1, points: points.map((p) => ({ ...p, p: new K.Vector3() })), way: null, rest: new K.Vector3(), held: new K.Quaternion(), off: new K.Vector3(), want: new K.Vector3(), along: new K.Vector3(), speed: new K.Vector3(), level: 0, roomy: 0 };
     }
 
     collect() {
@@ -236,7 +238,7 @@
         const shapes = [];
         for (const s of this.shapes) {
           // Hands rest on clothes (below): cloth only gives way when they go through it.
-          const r = s.r - (cloth && s.arm ? size * 0.4 : 0);
+          const r = s.r - (cloth && s.arm ? size : 0);
           const gap = this.gap(s, tip, null) - r - size;
           shapes.push({ s, r: r + Math.min(0, gap) });
         }
@@ -378,12 +380,11 @@
         return arm.rests ? arm.near : (arm.near = list);
       });
       let changed = false;
+      this.strolls = this.a.walk.k > 0.3; // walking, her arms hang beside her clothes
       this.arms.forEach((arm, i) => {
         this.layFlat(arm, near[i], dt);
         if (!arm.rests) this.solve(arm, near[i]);
-        // Out quickly, back gently.
-        const rate = arm.want.lengthSq() > arm.off.lengthSq() ? 40 : 8;
-        arm.off.lerp(arm.want, dt > 0 ? 1 - Math.exp(-dt * rate) : 1);
+        this.follow(arm, dt);
         if (arm.off.length() < 0.0005 * this.size) return;
         this.reach(arm);
         changed = true;
@@ -391,12 +392,47 @@
       return changed;
     }
 
+    /**
+     * Move arm.off to arm.want the way an arm moves: without jumps. Cloth is never
+     * quite still, so the hand keeps the distance it needed lately and only comes
+     * closer when it has had room for a while.
+     */
+    follow(arm, dt) {
+      const need = arm.want.length();
+      if (dt <= 0) {
+        arm.level = need;
+        arm.off.copy(arm.want);
+        arm.speed.set(0, 0, 0);
+        return;
+      }
+      if (need > arm.level) {
+        arm.level = need;
+        arm.roomy = 0;
+      } else if (need > arm.level - 0.012 * this.size) arm.roomy = 0;
+      else {
+        arm.roomy += dt;
+        // Beside a skirt while she walks, the next step needs the same room again.
+        const [wait, rate] = this.strolls ? [1.3, 1.5] : this.a.sit > 0.95 && need > arm.level - 0.045 * this.size ? [3, 0.7] : [0.35, 6];
+        if (arm.roomy > wait) arm.level += (need - arm.level) * (1 - Math.exp(-dt * rate));
+      }
+      if (need > 1e-5) arm.along.copy(arm.want).divideScalar(need);
+      const goal = this._d.copy(arm.along).multiplyScalar(arm.level);
+      // A spring without overshoot, in steps small enough to stay stable
+      const w = this.strolls ? 9 : 16;
+      const n = Math.ceil(dt * 60);
+      const h = Math.min(dt, 0.1) / n;
+      for (let i = 0; i < n; i++) {
+        arm.speed.addScaledVector(this._v.copy(goal).sub(arm.off), w * w * h).multiplyScalar(1 / (1 + 2 * w * h));
+        arm.off.addScaledVector(arm.speed, h);
+      }
+    }
+
     /** A hand that rests on something turns its palm to it. Turns the hand and its points. */
     layFlat(arm, samples, dt) {
       const palm = arm.points[2].p;
       const near = (0.075 * this.size) ** 2;
       const under = this._n.set(0, 0, 0);
-      if (arm.off.length() > 0.004 * this.size) {
+      if (!this.strolls && arm.off.length() > 0.004 * this.size) {
         for (const s of samples) {
           this._d.copy(palm).add(arm.off).sub(s.p);
           const out = this._d.dot(s.n);
@@ -404,17 +440,20 @@
         }
         if (under.lengthSq() > 0) under.normalize();
       }
-      // Length = how much it rests: grows and fades smoothly.
-      arm.rest.lerp(under, dt > 0 ? 1 - Math.exp(-dt * 7) : 1);
+      // Length = how much it rests: grows and fades smoothly, and so does the turn.
+      arm.rest.lerp(under, dt > 0 ? 1 - Math.exp(-dt * (this.a.sit > 0.95 ? 1.5 : 7)) : 1);
       const k = arm.rest.length();
-      arm.held.identity();
-      if (k < 0.02) return;
-      const hand = arm.hand.getWorldQuaternion(this._q2);
-      const back = this._v.set(0, 1, 0).applyQuaternion(hand); // in the rest pose palms face down
-      const turn = this._q.setFromUnitVectors(back, this._d.copy(arm.rest).divideScalar(k));
-      const angle = 2 * Math.acos(Math.min(1, Math.abs(turn.w)));
-      if (angle > 2) return; // it touches with the back of the hand: leave it
-      arm.held.slerp(turn, k * Math.min(1, 1.1 / Math.max(angle, 0.01)));
+      const goal = this._q3.identity();
+      if (k > 0.02) {
+        const hand = arm.hand.getWorldQuaternion(this._q2);
+        const back = this._v.set(0, 1, 0).applyQuaternion(hand); // in the rest pose palms face down
+        const turn = this._q.setFromUnitVectors(back, this._d.copy(arm.rest).divideScalar(k));
+        const angle = 2 * Math.acos(Math.min(1, Math.abs(turn.w)));
+        const palmDown = Math.max(0, Math.min(1, (2.2 - angle) / 0.8)); // on the back of her hand: leave it
+        goal.slerp(turn, k * palmDown * Math.min(1, 1.1 / Math.max(angle, 0.01)));
+      }
+      arm.held.slerp(goal, dt > 0 ? 1 - Math.exp(-dt * 6) : 1);
+      if (arm.held.w > 0.99999) return;
       const wrist = new K.Vector3().setFromMatrixPosition(arm.hand.matrixWorld);
       for (const pt of arm.points.slice(2)) pt.p.sub(wrist).applyQuaternion(arm.held).add(wrist);
     }
@@ -457,7 +496,7 @@
       let best = Infinity;
       // Looking at every way out takes a while; mostly the last one still does.
       arm.wait = was && arm.wait > 0 ? arm.wait - 1 : 8;
-      for (const way of arm.wait < 8 ? [was] : WAYS) {
+      for (const way of this.strolls ? ASIDES : arm.wait < 8 ? [was] : WAYS) {
         const x = way[0] * arm.side * this.a.flip;
         const z = way[2] * this.a.flip;
         this._n.set(x * cos + z * sin, way[1], z * cos - x * sin);
@@ -470,7 +509,7 @@
         }
         // Stay with the same way out unless another is clearly shorter.
         // Up is better than out to the side, where her hand would hover.
-        const cost = free * (way === was ? 0.75 : 1) * (1 + 3 * way[0]);
+        const cost = free * (way === was ? 0.6 : 1) * (1 + 3 * way[0]);
         if (cost < best) {
           best = cost;
           arm.way = way;

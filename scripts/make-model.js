@@ -776,6 +776,8 @@ const four = (w) => Object.fromEntries(Object.entries(w).sort((a, b) => b[1] - a
 
 /** Add the surface of a field. Its weights come from the nearest skin, so clothes move with it. */
 function surface(name, material, field, box, step, { open = false, weigh = bodyWeight } = {}) {
+  // A little room around the box: a surface that touches its side would get a hole.
+  box = [box[0].map((v) => v - 1.5 * step), box[1].map((v) => v + 1.5 * step)];
   const m = Solid.mesh(field, box, step, open);
   part(name, material, m.points.map((p, i) => ({ p, n: m.normals[i], w: four(weigh(Solid.onSurface(body, p, 3), p)) })), m.index);
 }
@@ -803,7 +805,7 @@ for (const box of [[[0.6, 1.27, -0.06], [0.82, 1.35, 0.1]], [[0.02, -0.01, -0.08
 const ARMHOLE = [0.175, 1.32, -0.005];
 surface("Body", "base", cut(grown(0.0028), above(1.09), within(0.16), without([0, 1.4, 0.02], [0.092, 0.115, 0.16]), twin(without(ARMHOLE, [0.062, 0.075, 0.12]))),
   [[-0.17, 1.07, -0.13], [0.17, 1.4, 0.15]], 0.0125, { open: true });
-surface("Body", "base", cut(grown(0.0028), above(0.735), below(0.975)), [[-0.2, 0.71, -0.16], [0.2, 0.99, 0.13]], 0.0125, { open: true });
+surface("Body", "base", cut(grown(0.0028), (x, y) => 0.772 + 0.03 * rise(Math.abs(x), 0.07, 0.16) - y, below(0.975)), [[-0.2, 0.75, -0.16], [0.2, 0.99, 0.13]], 0.0125, { open: true });
 
 // --- Clothes: every piece is its own mesh over the body ---
 const CLOTHES = {
@@ -886,24 +888,24 @@ lace("T-shirt", 96, 22, (u, v) => {
 surface("Leggings", "leggings", cut(grown(0.0078), above(0.13), below(1.0)), [[-0.2, 0.11, -0.16], [0.2, 1.02, 0.14]], 0.0105);
 // Stockings with a lace edge
 for (const s of [1, -1]) {
-  const top = 0.6;
-  const box = [[0.004, -0.012, -0.1], [0.17, top + 0.012, 0.17]];
-  surface("Socks", "sock", cut(grown(0.0042), (x) => 0.003 - x * s, below(top)), s > 0 ? box : mirrored(box), 0.0125);
+  const top = 0.7;
+  const box = [[-0.02, -0.012, -0.1], [0.17, top + 0.012, 0.17]];
+  surface("Socks", "sock", cut(grown(0.006), (x) => 0.003 - x * s, below(top)), s > 0 ? box : mirrored(box), 0.0138);
   lace("Socks", 60, 11, (u, v) => {
     const a = u * Math.PI * 2 * s;
     const c = [0.084, top - 0.012 + 0.04 * v, 0.004];
     const d = [Math.sin(a), 0, Math.cos(a)];
-    const p = V.add(c, V.mul(d, reach(leg, c, d) + 0.0052));
+    const p = V.add(c, V.mul(d, reach(leg, c, d) + 0.007));
     return { p: [Math.max(0.003, p[0]) * s, p[1], p[2]], w: four(bodyWeight([p[0] * s, p[1], p[2]])) };
   });
 }
 // Lace-up boots: a rounder foot, on a sole
 const shoeShape = blend(0.03, footTop, limb([0.077, 0.03, -0.02], [0.082, 0.027, 0.126], 0.034, 0.0315, 1.22));
 const bootLeg = (s) => {
-  const f = (x, y, z) => blend(0.02, leg, shoeShape)(Math.abs(x), y, z) - 0.0085;
-  const box = [[0.01, 0.055, -0.1], [0.15, 0.29, 0.1]];
+  const f = (x, y, z) => Math.min(blend(0.02, leg, shoeShape)(Math.abs(x), y, z), body(x, y, z)) - 0.0085;
+  const box = [[-0.02, 0.055, -0.1], [0.15, 0.29, 0.1]];
   surface("Boots", "shoe", cut(f, (x) => 0.003 - x * s, above(0.066), below(0.27)), s > 0 ? box : mirrored(box), 0.0105);
-  const top = [[0.01, 0.255, -0.1], [0.15, 0.295, 0.1]];
+  const top = [[-0.02, 0.255, -0.1], [0.15, 0.295, 0.1]];
   surface("Boots", "ribbon", cut((x, y, z) => f(x, y, z) - 0.0016, (x) => 0.003 - x * s, above(0.264), below(0.277)), s > 0 ? top : mirrored(top), 0.0085);
   const at = (x, y) => {
     const p = Solid.onSurface(f, [x * s, y, 0.12 - 0.2 * clamp01((y - 0.06) / 0.3)], 8);
@@ -918,8 +920,8 @@ const bootLeg = (s) => {
   }
 };
 for (const s of [1, -1]) {
-  const shoe = (x, y, z) => (x * s > 0 ? shoeShape(Math.abs(x), y, z) : 1) - 0.0075;
-  const box = [[0.01, -0.02, -0.1], [0.16, 0.12, 0.18]];
+  const shoe = (x, y, z) => (x * s > 0 ? Math.min(shoeShape(Math.abs(x), y, z), body(x, y, z)) : 1) - 0.0075;
+  const box = [[-0.02, -0.02, -0.1], [0.16, 0.12, 0.18]];
   const b = s > 0 ? box : mirrored(box);
   surface("Boots", "shoe", cut(shoe, above(0.004), below(0.082), above(0.004)), b, 0.0105);
   bootLeg(s);

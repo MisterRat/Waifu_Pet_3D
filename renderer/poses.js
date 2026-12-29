@@ -49,14 +49,28 @@
     });
   }
 
+  /** A hand at ease: each finger a little more bent than the one before, the thumb beside them. */
+  function relax(target, side, more = 0) {
+    const s = side === "left" ? 1 : -1;
+    FINGERS.forEach((f, i) => {
+      const a = 0.24 + 0.07 * i + more;
+      target[side + f + "Proximal"] = [0, 0, -a * s];
+      target[side + f + "Intermediate"] = [0, 0, -(a * 1.25 + 0.06) * s];
+      target[side + f + "Distal"] = [0, 0, -a * 0.6 * s];
+    });
+    target[side + "ThumbMetacarpal"] = [0, 0.16 * s, -0.12 * s];
+    target[side + "ThumbProximal"] = [0, 0.18 * s, 0];
+    target[side + "ThumbDistal"] = [0, 0.22 * s, 0];
+  }
+
   /** Relaxed standing pose. VRM's rest pose is a T-pose, which nobody stands in. */
   const REST = (() => {
     const p = {};
     both(p, "UpperArm", [0, -0.06, -1.24]);
     both(p, "LowerArm", [0, -0.28, 0]);
     both(p, "Hand", [0, 0, -0.06]);
-    curl(p, "left", 0.16);
-    curl(p, "right", 0.16);
+    relax(p, "left");
+    relax(p, "right");
     return p;
   })();
 
@@ -313,22 +327,36 @@
     const f = frame();
     f.gaze = 0.25;
     const cycle = t / WALK_CYCLE;
-    let reach = 0;
+    // Her hips go up and down in one smooth wave, twice per cycle; the leg on the
+    // ground bends its knee to suit, and its heel lifts just before the next step.
+    const { thigh: T, shin: S } = body;
+    const landing = T * cos(STRIDE) + S * cos(STRIDE - 0.06);
+    const rise = T + S * cos(0.06) - landing;
+    const height = landing + rise * (0.46 - 0.38 * cos(2 * cycle * TAU));
     ["left", "right"].forEach((side, i) => {
       const p = (((cycle + i / 2) % 1) + 1) % 1;
       // First half: foot on the ground, moving back evenly. Second half: swings forward.
-      const thigh = p < 0.5 ? STRIDE * (4 * p - 1) : STRIDE * (1 - 2 * smooth(p * 2 - 1));
-      const knee = 0.06 + (p < 0.5 ? 0 : 0.75 * sin((p * 2 - 1) * PI));
+      let thigh = p < 0.5 ? STRIDE * (4 * p - 1) : STRIDE * (1 - 2 * smooth(p * 2 - 1));
+      let knee = 0.06 + (p < 0.5 ? 0 : 0.75 * sin((p * 2 - 1) * PI));
+      if (p < 0.5 || T * cos(thigh) + S * cos(thigh + knee) > height) {
+        const x = T * sin(thigh) + S * sin(thigh + knee);
+        const bend = (x * x + height * height - T * T - S * S) / (2 * T * S);
+        knee = Math.acos(max(-1, min(cos(0.06), bend)));
+        thigh = Math.atan2(x, height) - Math.atan2(S * sin(knee), T + S * cos(knee));
+      }
       f.abs[side + "UpperLeg"] = [thigh, 0, 0];
       f.abs[side + "LowerLeg"] = [knee, 0, 0];
       f.abs[side + "Foot"] = [-(thigh + knee) * 0.7, 0, 0];
-      reach = max(reach, body.thigh * cos(thigh) + body.shin * cos(thigh + knee));
-      const arm = [0, -0.06 - thigh * 0.95, -1.27]; // swings against the leg
-      const elbow = [0, -0.4 - 0.25 * thigh, 0];
-      f.abs[side + "UpperArm"] = i ? mirror(arm) : arm;
-      f.abs[side + "LowerArm"] = i ? mirror(elbow) : elbow;
+      // The arm swings from the shoulder, against the leg; the forearm follows a
+      // little later and the hand trails behind it.
+      const swing = (late) => cos((p - late) * TAU); // 1 = arm back, -1 = forward
+      const set = (bone, v) => (f.abs[side + bone] = i ? mirror(v) : v);
+      set("UpperArm", [0, -0.04 + 0.3 * swing(0.02), -1.27]);
+      set("LowerArm", [0.12, -0.3 + 0.19 * swing(0.09), 0]);
+      set("Hand", [0, 0.17 * cos((p - 0.37) * TAU), -0.12 - 0.07 * swing(0.2)]);
+      relax(f.abs, side, 0.05 - 0.05 * swing(0.22));
     });
-    f.hips[1] = reach - body.thigh - body.shin;
+    f.hips[1] = height - T - S;
     const s = sin(cycle * TAU);
     f.abs.hips = [0, 0.07 * s, 0];
     f.abs.spine = [0.04, -0.09 * s, 0];
