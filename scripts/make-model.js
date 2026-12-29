@@ -946,12 +946,32 @@ const HEEL = CLOTHES.Boots.heel;
   const GROUND = -0.007;
   const tilt = ([y, z]) => [y * cosine - z * sine, y * sine + z * cosine];
   const toesNow = tilt([TOES[0] - ANKLE[0], TOES[1] - ANKLE[1]]).map((v, i) => v + ANKLE[i] + (i ? 0 : HEEL.lift));
+  // Her own foot as it stands in the boots: every point of a boot moves like the skin next to it.
+  const names = ["h:leftLowerLeg", "h:leftFoot", "h:leftToes"];
+  const skin = parts.filter((p) => p.mesh === "Body" && p.material === "skin").flatMap((p) => p.verts)
+    .filter((v) => v.p[0] > 0 && v.p[1] < 0.34 && names.some((n) => v.w[n]))
+    .map((v) => {
+      const sum = names.reduce((a, n) => a + (v.w[n] || 0), 0);
+      const w = names.map((n) => (v.w[n] || 0) / sum);
+      const [x, y, z] = v.p;
+      const [fy, fz] = tilt([y - ANKLE[0], z - ANKLE[1]]);
+      return { w, p: [x, w[0] * (y + HEEL.lift) + w[1] * (fy + ANKLE[0] + HEEL.lift) + w[2] * (y - TOES[0] + toesNow[0]), w[0] * z + w[1] * (fz + ANKLE[1]) + w[2] * (z - TOES[1] + toesNow[1])] };
+    });
   /** How much [shin, foot, toes] move a point. */
-  const share = ([, y, z], part) => {
-    if (part === "heel") return [0, 1, 0];
-    const shin = rise(y, 0.105, 0.16);
-    const toe = rise(z, toesNow[1] - 0.014, toesNow[1] + 0.014) * (1 - rise(y, 0.06, 0.09));
-    return [shin, (1 - shin) * (1 - toe), (1 - shin) * toe];
+  const share = (p, which) => {
+    if (which === "heel") return [0, 1, 0];
+    const near = [];
+    for (const v of skin) {
+      const d = (v.p[0] - p[0]) ** 2 + (v.p[1] - p[1]) ** 2 + (v.p[2] - p[2]) ** 2;
+      if (near.length < 6 || d < near[5].d) {
+        near.push({ d, w: v.w });
+        near.sort((a, b) => a.d - b.d);
+        near.length = Math.min(near.length, 6);
+      }
+    }
+    const pull = near.map((n) => 1 / (n.d + 2e-5));
+    const all = pull.reduce((a, b) => a + b);
+    return [0, 1, 2].map((k) => near.reduce((a, n, i) => a + n.w[k] * pull[i], 0) / all);
   };
   /** From standing in heels to the pose of the skeleton. */
   const unpose = (v, s, part) => {
@@ -998,9 +1018,9 @@ const HEEL = CLOTHES.Boots.heel;
   // Upright walls where the shoe meets its sole
   const upperPart = (x, y, z) => inside(x, Math.max(y, 0.006), z) - 0.0068;
   const topEdge = (z) => 0.334 - 0.034 * rise(z, -0.005, 0.045); // dips towards the laces
-  solidPart("suede", cut(upperPart, above(GROUND + 0.004), below(0.088)), [[0.01, -0.02, -0.12], [0.15, 0.1, 0.15]], 0.0088);
-  solidPart("suede", cut((x, y, z) => upperPart(x, y, z) - 0.0004, above(0.082), (x, y, z) => y - topEdge(z)), [[0.01, 0.065, -0.12], [0.15, 0.355, 0.15]], 0.014);
-  solidPart("sole", cut((x, y, z) => upperPart(x, 0.0125, z) - 0.002, above(GROUND), below(GROUND + 0.006), (x, y, z) => 0.012 - z), [[0.01, -0.02, 0], [0.15, 0.015, 0.15]], 0.0068);
+  solidPart("suede", cut(upperPart, above(GROUND + 0.004), below(0.088)), [[-0.01, -0.02, -0.12], [0.16, 0.1, 0.15]], 0.0088);
+  solidPart("suede", cut((x, y, z) => upperPart(x, y, z) - 0.0004, above(0.082), (x, y, z) => y - topEdge(z)), [[-0.01, 0.065, -0.12], [0.16, 0.355, 0.15]], 0.014);
+  solidPart("sole", cut((x, y, z) => upperPart(x, 0.0125, z) - 0.002, above(GROUND), below(GROUND + 0.006), (x, y, z) => 0.012 - z), [[-0.01, -0.02, 0], [0.16, 0.015, 0.16]], 0.0068);
   // Block heel and the leather panel above it
   const block = blend(0.004, trunk([[GROUND - 0.02, 0.0185, 0.018, -0.056, 0.076], [0.02, 0.019, 0.019, -0.057, 0.076], [0.05, 0.0225, 0.0235, -0.058, 0.076], [0.085, 0.028, 0.03, -0.056, 0.076]]));
   solidPart("leather", cut(block, above(GROUND), below(0.082)), [[0.035, -0.02, -0.1], [0.12, 0.1, -0.01]], 0.0068, { part: "heel" });

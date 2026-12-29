@@ -131,6 +131,9 @@
       vrm.update(0);
       vrm.scene.updateMatrixWorld(true);
       this.collisions = this.flags.nocollide ? null : new window.WaifuCollisions.Collisions(this);
+      // Bust bones; made in the rest pose, after the collisions have measured her.
+      this.soft = new window.WaifuSoftBody.SoftBody(vrm, K, (name) => window.WaifuCollisions.BODY.test(name));
+      this.screenAt = null;
       if (vrm.springBoneManager) vrm.springBoneManager.reset();
       for (let i = 0; i < 45; i++) vrm.update(1 / 60);
       this.resize();
@@ -229,6 +232,7 @@
       const visible = Math.max(upright, (across * h) / w);
       const mid = this.bottom + this.height * (HEADROOM / 2 - 0.02);
       const dist = visible / 2 / Math.tan((FOV * DEG) / 2) + this.height * 0.1;
+      this.perPixel = visible / h / zoom;
       c.aspect = w / h;
       c.near = dist * 0.05;
       c.far = dist * 4;
@@ -686,6 +690,14 @@
       }
     }
 
+    /** How far her window went over the screen since the last frame, in her world. */
+    slide() {
+      const [x, y] = [window.screenX, window.screenY];
+      const from = this.screenAt || { x, y };
+      this.screenAt = { x, y };
+      return this._v.set(x - from.x, from.y - y, 0).multiplyScalar(this.perPixel || 0);
+    }
+
     /** Like vrm.update(), but what hangs from her moves last, once her arms are where they stay. */
     updateModel(dt) {
       const { vrm, collisions } = this;
@@ -700,6 +712,7 @@
       if (collisions.update(dt)) settle();
       vrm.scene.updateMatrixWorld(true);
       collisions.moveShapes();
+      this.soft.update(dt, this.slide());
       if (vrm.springBoneManager) vrm.springBoneManager.update(dt);
       for (const m of vrm.materials || []) if (m.update) m.update(dt);
     }

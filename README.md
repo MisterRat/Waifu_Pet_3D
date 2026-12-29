@@ -168,6 +168,7 @@ renderer/avatar.js      The 3D model: loading, posing, expressions, tail, drawin
 renderer/pet.js         When she does what: mouse, idle, chat lines, speech
 renderer/poses.js       Built-in poses, idle loops, reactions, mood postures
 renderer/clothes.js     Which pieces of clothing she wears
+renderer/softbody.js    Weight and swing of soft parts of her body (bust bones)
 renderer/collisions.js  Keeps hands, clothes, hair and tail out of her body and the floor
 renderer/faces.js       Emotions, fades, blinking, mouth shapes
 renderer/idle.js, tagParser.js, lipsync.js

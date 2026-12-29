@@ -558,6 +558,21 @@ test("bundled model: Mochi is complete", () => {
   for (const b of ["leftToes", "rightIndexDistal", "leftThumbMetacarpal", "rightShoulder"]) assert.ok(bones.includes(b), b);
 });
 
+test("soft body: swings past its place, then settles, at any frame rate", () => {
+  const { swing, hold } = R("softbody.js");
+  for (const fps of [120, 240]) {
+    let [x, v] = [0, 0];
+    let [low, high] = [0, 0];
+    for (let i = 0; i < fps * 3; i++) {
+      [x, v] = swing(x, v, i < fps / 10 ? 5 : 0, 1 / fps); // a push of a tenth of a second
+      [low, high] = [Math.min(low, x), Math.max(high, x)];
+    }
+    assert.ok(low < -0.005 && high > 0.002 && high < -low, `${fps}: ${low} ${high}`);
+    assert.ok(Math.abs(x) < 1e-4, "still again");
+  }
+  assert.ok(hold(9, 0.02) <= 0.02 && Math.abs(hold(0.001, 0.02) - 0.001) < 1e-5);
+});
+
 test("clothes: pieces come off and on, and what covers the same part makes way", () => {
   const Clothes = R("clothes.js");
   const pieces = [

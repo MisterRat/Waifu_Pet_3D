@@ -66,8 +66,8 @@
   /** Relaxed standing pose. VRM's rest pose is a T-pose, which nobody stands in. */
   const REST = (() => {
     const p = {};
-    both(p, "UpperArm", [0, -0.06, -1.24]);
-    both(p, "LowerArm", [0, -0.28, 0]);
+    both(p, "UpperArm", [0.04, 0.05, -1.4]);
+    both(p, "LowerArm", [0.1, -0.22, 0.03]);
     both(p, "Hand", [0, 0, -0.06]);
     relax(p, "left");
     relax(p, "right");
@@ -351,7 +351,7 @@
       // little later and the hand trails behind it.
       const swing = (late) => cos((p - late) * TAU); // 1 = arm back, -1 = forward
       const set = (bone, v) => (f.abs[side + bone] = i ? mirror(v) : v);
-      set("UpperArm", [0, -0.04 + 0.3 * swing(0.02), -1.27]);
+      set("UpperArm", [0, -0.04 + 0.3 * swing(0.02), -1.385]);
       set("LowerArm", [0.12, -0.3 + 0.19 * swing(0.09), 0]);
       set("Hand", [0, 0.17 * cos((p - 0.37) * TAU), -0.12 - 0.07 * swing(0.2)]);
       relax(f.abs, side, 0.05 - 0.05 * swing(0.22));
@@ -380,8 +380,9 @@
     f.abs.hips = [0, 0, 0];
     f.abs.spine = [lean + 0.03 * s, 0, 0];
     // Hands together in her lap
-    both(f.abs, "UpperArm", [0.92 * s, -0.06 - 0.23 * s, -1.24 - 0.1 * s]);
-    both(f.abs, "LowerArm", [0, -0.28 - 0.5 * s, 0]);
+    const a = sin(min(1, s * 1.7) * PI / 2); // her hands are up before her skirt spreads
+    both(f.abs, "UpperArm", [0.04 + 0.88 * a, 0.05 - 0.34 * a, -1.4 + 0.06 * a]);
+    both(f.abs, "LowerArm", [0.1 - 0.1 * a, -0.22 - 0.56 * a, 0.03 - 0.03 * a]);
     return f;
   }
 

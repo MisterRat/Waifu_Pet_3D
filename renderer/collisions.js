@@ -227,9 +227,11 @@
           add(n, raw(n), c.clone().setX(c.x - half), c.clone().setX(c.x + half), r);
         }
       }
+      const centre = raw("hips").matrixWorld.elements;
       const group = (joint) => {
         const owner = this.ownerOf(joint.bone);
         const cloth = /hips|spine|chest|leg/i.test(owner);
+        const skirt = /hips|leg/i.test(owner);
         // As she stands now everything hangs as its maker meant it to: what is
         // inside a shape already may stay that deep, but no deeper.
         joint.bone.updateWorldMatrix(true, true);
@@ -251,6 +253,14 @@
               const d = this.gap(s, p, push) - r - radius;
               if (d < worst) {
                 worst = d;
+                // A hand beside her skirt presses it in; it never lifts it out.
+                if (skirt && s.arm && this.a.sit < 0.3) {
+                  const x = centre[12] - p.x;
+                  const z = centre[14] - p.z;
+                  const far = Math.hypot(x, z) || 1;
+                  const inwards = (push.x * x + push.z * z) / far;
+                  if (inwards < 0) push.set(x / far, 0, z / far);
+                }
                 out.copy(push);
               }
             }
