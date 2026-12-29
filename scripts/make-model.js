@@ -4,7 +4,7 @@
 // ship a VRM 1.0 model without anyone else's licence attached: humanoid skeleton
 // down to the fingers, MToon materials, face morphs for every VRM preset, and
 // spring-bone hair, ears, tail and skirt. She is an adult with a complete body,
-// smooth like a mannequin, in a fitted base layer that is part of it. Clothes are
+// smooth like a mannequin, in plain underwear that is part of it. Clothes are
 // separate meshes over that body, which the app can take off and put on.
 // Units are metres; she faces +Z, her left is +X.
 "use strict";
@@ -801,11 +801,37 @@ for (const box of [[[0.6, 1.27, -0.06], [0.82, 1.35, 0.1]], [[0.02, -0.01, -0.08
   for (const b of [box, mirrored(box)]) surface("Body", "skin", isHand ? cut(body, beyond(0.614)) : cut(body, below(0.116)), b, isHand ? 0.005 : 0.006, { open: true });
 }
 
-// Base layer: a cropped top and shorts. Part of the body, so it never comes off.
-const ARMHOLE = [0.175, 1.32, -0.005];
-surface("Body", "base", cut(grown(0.0028), above(1.09), within(0.16), without([0, 1.4, 0.02], [0.092, 0.115, 0.16]), twin(without(ARMHOLE, [0.062, 0.075, 0.12]))),
-  [[-0.17, 1.07, -0.13], [0.17, 1.4, 0.15]], 0.0125, { open: true });
-surface("Body", "base", cut(grown(0.0028), (x, y) => 0.772 + 0.03 * rise(Math.abs(x), 0.07, 0.16) - y, below(0.975)), [[-0.2, 0.75, -0.16], [0.2, 0.99, 0.13]], 0.0125, { open: true });
+// Base layer: a plain bralette and full briefs, opaque like a two-piece swimsuit.
+// Part of the body, so it never comes off.
+{
+  const within2 = (...edges) => Math.max(...edges); // inside all of them
+  /** The same edges, as true distances: gives clean hems. */
+  const even = (f, e = 0.0005) => (x, y, z) =>
+    f(x, y, z) / Math.max(1, Math.hypot(f(x + e, y, z) - f(x - e, y, z), f(x, y + e, z) - f(x, y - e, z), f(x, y, z + e) - f(x, y, z - e)) / (2 * e));
+  const bralette = (x, y, z) => {
+    const ax = Math.abs(x);
+    const front = rise(z, -0.045, 0.045);
+    const top = lerp(1.185, 1.228 + 0.027 * Math.exp(-(((ax - 0.062) / 0.034) ** 2)) - 0.03 * rise(ax, 0.095, 0.14), front);
+    return within2(1.132 - y, y - top, ax - 0.16);
+  };
+  const briefs = (x, y, z) => {
+    const side = rise(Math.abs(x), 0.045, 0.15);
+    return within2(0.77 + side * lerp(0.07, 0.1, rise(z, -0.03, 0.03)) - y, y - 0.952);
+  };
+  surface("Body", "base", cut(grown(0.0028), even(bralette)), [[-0.17, 1.12, -0.13], [0.17, 1.38, 0.15]], 0.0088, { open: true });
+  surface("Body", "base", cut(grown(0.0028), even(briefs)), [[-0.2, 0.75, -0.16], [0.2, 0.97, 0.13]], 0.0098, { open: true });
+  // Straps over her shoulders
+  for (const s of [1, -1]) {
+    const row = [[1.24, 0.1], [1.27, 0.09], [1.3, 0.07], [1.325, 0.05], [1.36, 0.02], [1.37, -0.01], [1.35, -0.05], [1.31, -0.08], [1.26, -0.1], [1.21, -0.11], [1.175, -0.11]]
+      .map(([y, z]) => Solid.onSurface(body, [0.064 * s, y, z], 6));
+    grid("Body", "base", 28, 3, (u, v) => {
+      const c = curve(row, u);
+      const p = Solid.onSurface(body, [c[0] + lerp(-0.0065, 0.0065, v), c[1], c[2]], 4);
+      const n = Solid.gradient(body, p);
+      return { p: V.add(p, V.mul(n, 0.0029)), n, w: four(bodyWeight(p)) };
+    });
+  }
+}
 
 // --- Clothes: every piece is its own mesh over the body ---
 const CLOTHES = {
@@ -1235,7 +1261,7 @@ const MATERIALS = {
   tip: { c: "#5a3a5e", shade: "#331f38", outline: "#0d060f" },
   hairDark: { c: "#2a2230", flat: true },
   earInner: { c: "#9a6a80", shade: "#6b4358" },
-  base: { c: "#4a4654", shade: "#2c2936", outline: "#121017", soft: true },
+  base: { c: "#2b2731", shade: "#17141b", outline: "#0a080c", soft: true },
   shirt: { c: "#34303c", shade: "#1c1922", outline: "#08070a" },
   leggings: { c: "#3f2f47", shade: "#251a2c", outline: "#0f0a12" },
   dress: { c: "#2c2833", shade: "#17141c", outline: "#060508" },
