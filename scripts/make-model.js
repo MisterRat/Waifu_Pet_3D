@@ -582,7 +582,7 @@ for (const [ph, len, w, lean] of [
 const springs = [];
 function hairLock(name, pts, w, thick, out, bones, settings) {
   const names = chain(name, "h:head", bones.map((t) => curve(pts, t)));
-  tube("Body", settings.streak ? "streak" : "hair", pts, taper(w, 0.7), taper(thick, 0.7), out, along(names, bones[0]), 20, 12);
+  tube("Body", settings.streak ? "streak" : "hair", pts, taper(w, 0.7), taper(thick, 0.7), out, along(names, bones[0]), 16, 10);
   springs.push({ name, joints: names, ...settings });
 }
 for (const s of [1, -1]) {
@@ -590,6 +590,11 @@ for (const s of [1, -1]) {
   // Locks in front of the ears
   hairLock("HairSide" + L, [[0.15 * s, 0.84, 0.075], [0.178 * s, 0.76, 0.085], [0.182 * s, 0.67, 0.085], [0.165 * s, 0.585, 0.088]],
     0.024, 0.013, [s * 0.8, 0, 0.6], [0.12, 0.45, 0.72, 1], { stiffness: 1, drag: 0.4, gravity: 0.15 });
+  // Behind the ears: a short one beside her neck, and a long one that falls behind her shoulder
+  hairLock("HairBackS" + L, [[0.158 * s, 0.86, 0.02], [0.174 * s, 0.75, 0.012], [0.155 * s, 0.63, -0.022], [0.128 * s, 0.505, -0.06]],
+    0.05, 0.016, [s, 0, 0.1], [0.12, 0.45, 0.72, 1], { stiffness: 1.1, drag: 0.4, gravity: 0.15 });
+  hairLock("HairBackT" + L, [[0.148 * s, 0.86, -0.06], [0.166 * s, 0.73, -0.075], [0.163 * s, 0.55, -0.115], [0.165 * s, 0.35, -0.14]],
+    0.046, 0.018, [s, 0, -0.6], [0.15, 0.45, 0.72, 1], { stiffness: 0.9, drag: 0.4, gravity: 0.2 });
 }
 // Long hair down her back
 [-0.115, -0.058, 0, 0.058, 0.115].forEach((x, i) => {
