@@ -59,6 +59,7 @@
   try {
     avatar = new WaifuAvatar.Avatar(document.getElementById("stage"), info, flags);
     applySavedFraming();
+    applyClothes();
     applyTailGain();
     await avatar.load();
   } catch (e) {
@@ -93,6 +94,9 @@
     const turn = num(f.turn, 0);
     if (avatar.sitting && Math.abs(turn - avatar.framing.turn) > 0.01) avatar.sitFree = true; // turned in Settings
     avatar.setFraming({ zoom: clampZoom(num(f.zoom, 1)), x: num(f.x, 0), y: num(f.y, 0), turn, tilt: num(f.tilt, 0), roll: num(f.roll, 0) });
+  }
+  function applyClothes() {
+    avatar.wear(((cfg.models && cfg.models[modelName]) || {}).clothes);
   }
   function applyTailGain() {
     const g = Number((cfg.pet || {}).tailWagGain);
@@ -294,6 +298,7 @@
     }
     applyPerf();
     applySavedFraming();
+    applyClothes();
     applyTailGain();
   });
 

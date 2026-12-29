@@ -551,6 +551,29 @@ test("bundled model: Mochi is complete", () => {
   assert.deepStrictEqual(inspectModel("Mochi").checks.filter((c) => c.level !== "ok"), []);
   assert.deepStrictEqual(Object.keys(m.faces).sort(), Object.keys(Faces.RECIPES).sort());
   assert.ok(m.hasTail);
+  assert.deepStrictEqual(m.clothes.map((c) => c.name), ["Dress", "Bow", "T-shirt", "Leggings", "Socks", "Shoes"]);
+  const { bones } = require("../vrmInfo").vrmInfo(path.join(__dirname, "..", "models", "Mochi", "Mochi.vrm"));
+  for (const b of ["leftToes", "rightIndexDistal", "leftThumbMetacarpal", "rightShoulder"]) assert.ok(bones.includes(b), b);
+});
+
+test("clothes: pieces come off and on, and what covers the same part makes way", () => {
+  const Clothes = R("clothes.js");
+  const pieces = [
+    { name: "Dress", covers: ["top", "bottom"], on: true },
+    { name: "Shirt", covers: ["top"], on: false },
+    { name: "Trousers", covers: ["bottom"], on: false },
+    { name: "Shoes", covers: ["feet"], on: true },
+  ];
+  assert.deepStrictEqual(Clothes.worn(pieces), { Dress: true, Shirt: false, Trousers: false, Shoes: true });
+  const a = Clothes.toggle(pieces, undefined, "Shirt");
+  assert.deepStrictEqual(a, { Dress: false, Shirt: true, Trousers: false, Shoes: true });
+  const b = Clothes.toggle(pieces, a, "Trousers");
+  assert.ok(b.Shirt && b.Trousers, "these go together");
+  assert.deepStrictEqual(Clothes.toggle(pieces, b, "Dress"), { Dress: true, Shirt: false, Trousers: false, Shoes: true });
+  assert.strictEqual(Clothes.toggle(pieces, b, "Shoes").Shoes, false);
+  assert.strictEqual(Clothes.worn(pieces, { Dress: "no" }).Dress, true, "a damaged setting is ignored");
+  assert.strictEqual(Clothes.piece("Hat", {}), null);
+  assert.strictEqual(Clothes.piece("Hat", { clothing: { covers: ["head"] } }).on, true);
 });
 
 test("server: /models/ is served from the model roots, nothing else leaks", () =>

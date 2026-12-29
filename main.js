@@ -11,6 +11,7 @@ const { registerIpc, completeChat, buildSystemPrompt } = require("./ipc");
 const { SttService } = require("./stt");
 const { FullscreenWatcher } = require("./fullscreen");
 const { ProactiveScheduler, buildPrompt } = require("./proactive");
+const Clothes = require("./renderer/clothes");
 const { listModels, resolveModelName, setModelRoots, getModelRoots } = require("./models");
 
 // App identity. The data folder (settings, logs) is pinned explicitly so it
@@ -530,6 +531,33 @@ function makeTrayMenu() {
     }))
   );
 
+  // Clothes of the current model, if they are separate pieces.
+  const dressed = models.find((m) => m.name === (loadedModel || resolveModelName(settings.get())));
+  const clothes = dressed ? dressed.clothes : [];
+  const saved = dressed && (settings.get().models[dressed.name] || {}).clothes;
+  const wearing = Clothes.worn(clothes, saved);
+  const wear = (next) => {
+    settings.update({ models: { [dressed.name]: { clothes: next } } });
+    if (petWin && !petWin.isDestroyed()) petWin.webContents.send("pet:settings-changed");
+    buildTrayMenu();
+  };
+  const clothesMenu = clothes.length
+    ? [{
+        label: "Clothes",
+        submenu: Menu.buildFromTemplate([
+          ...clothes.map((c) => ({
+            label: c.name,
+            type: "checkbox",
+            checked: wearing[c.name],
+            click: () => wear(Clothes.toggle(clothes, (settings.get().models[dressed.name] || {}).clothes, c.name)),
+          })),
+          { type: "separator" },
+          { label: "Usual Outfit", click: () => wear(Clothes.worn(clothes)) },
+          { label: "Only the Base Layer", click: () => wear(Object.fromEntries(clothes.map((c) => [c.name, false]))) },
+        ]),
+      }]
+    : [];
+
   const menu = Menu.buildFromTemplate([
     { label: "Show / Hide", click: () => togglePet() },
     { label: "Chat", click: () => createChatWindow() },
@@ -538,6 +566,7 @@ function makeTrayMenu() {
     { label: "Stand Up", click: () => playOnPet("stand") },
     { label: "Face Me", click: () => playOnPet("front", "view") },
     { type: "separator" },
+    ...clothesMenu,
     { label: "Model", submenu: modelMenu },
     { label: "Size", submenu: sizeMenu },
     {

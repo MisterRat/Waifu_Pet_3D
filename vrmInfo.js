@@ -6,6 +6,7 @@
 
 const fs = require("fs");
 const { isTailBone } = require("./renderer/poses");
+const Clothes = require("./renderer/clothes");
 
 const MAX_JSON_BYTES = 64 * 1024 * 1024;
 
@@ -40,14 +41,17 @@ const obj = (v) => (v && typeof v === "object" ? v : {});
 /**
  * @param {object} json the glTF JSON of a .vrm file
  * @returns {{version: "0"|"1", title: string, authors: string[], licence: string[], bones: string[],
- *   expressions: string[], lookAt: string, springs: number, hasTail: boolean, triangles: number}}
+ *   clothes: Array<{name: string, covers: string[], on: boolean}>, expressions: string[], lookAt: string, springs: number, hasTail: boolean, triangles: number}}
  *   expressions lists only those that change something (exporters write empty ones too)
  */
 function parseVrm(json) {
   const ext = obj(json.extensions);
   const nodes = list(json.nodes);
+  // Clothes she doesn't wear to begin with are not drawn, so they don't count.
+  const spare = new Set(nodes.filter((n) => (Clothes.piece(n.name, n.extras) || { on: true }).on === false).map((n) => n.mesh));
   let triangles = 0;
-  for (const m of list(json.meshes)) {
+  for (const [i, m] of list(json.meshes).entries()) {
+    if (spare.has(i)) continue;
     for (const p of list(m.primitives)) {
       const acc = list(json.accessors)[p.indices ?? obj(p.attributes).POSITION];
       if (acc && (p.mode === undefined || p.mode === 4)) triangles += Math.floor(acc.count / 3);
@@ -55,6 +59,8 @@ function parseVrm(json) {
   }
   const joints = new Set(list(json.skins).flatMap((s) => list(s.joints)));
   const hasTail = nodes.some((n, i) => joints.has(i) && isTailBone(n.name || ""));
+
+  const clothes = nodes.map((n) => Clothes.piece(n.name, n.extras)).filter(Boolean);
 
   if (ext.VRMC_vrm) {
     const v = ext.VRMC_vrm;
@@ -76,6 +82,7 @@ function parseVrm(json) {
       lookAt: v.lookAt ? String(v.lookAt.type || "") : "",
       springs: list(obj(ext.VRMC_springBone).springs).length,
       hasTail,
+      clothes,
       triangles,
     };
   }
@@ -103,6 +110,7 @@ function parseVrm(json) {
       lookAt: { Bone: "bone", BlendShape: "expression" }[obj(v.firstPerson).lookAtTypeName] || "",
       springs: list(obj(v.secondaryAnimation).boneGroups).filter((g) => list(g.bones).length).length,
       hasTail,
+      clothes,
       triangles,
     };
   }

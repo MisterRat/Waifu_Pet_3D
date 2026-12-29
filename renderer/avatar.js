@@ -33,6 +33,7 @@
       this.info = info;
       this.flags = flags;
       this.framing = { zoom: 1, x: 0, y: 0, turn: 0, tilt: 0, roll: 0 };
+      this.clothes = []; // pieces that can be taken off: { name, covers, on, object }
       this.sitFree = false; // the user has turned her while she sat, so she no longer turns side-on herself
       this.turnNow = 0; // degrees she is turned right now (framing, or where she walks)
       this.walking = 0; // direction: -1 left, 1 right, 0 not walking
@@ -108,6 +109,11 @@
         this.expr[n] = Faces.findExact(this.exprNames, n);
       }
       this.findTail();
+      vrm.scene.traverse((o) => {
+        const c = window.WaifuClothes.piece(o.name, o.userData);
+        if (c) this.clothes.push({ ...c, object: o });
+      });
+      this.wear();
 
       // Measure her standing, then settle hair and clothes before the first frame.
       this.applyPose(0);
@@ -153,6 +159,12 @@
       );
       this.idleClips = this.info.idleFiles.map((f) => f.name).filter((n) => this.clips.has(n));
       if (this.idleClips.length) this.nextIdleClip();
+    }
+
+    /** Show the pieces of clothing she wears; `saved` = the user's choice per piece. */
+    wear(saved) {
+      const on = window.WaifuClothes.worn(this.clothes, saved);
+      for (const c of this.clothes) c.object.visible = on[c.name];
     }
 
     // --- Framing -----------------------------------------------------------
@@ -391,6 +403,9 @@
       const manager = this.vrm.springBoneManager;
       if (!manager) return;
       if (!this.cloth) {
+        // A skirt that is made to go along with her legs needs no help.
+        const guided = new Set([...(this.vrm.nodeConstraintManager ? this.vrm.nodeConstraintManager.constraints : [])].map((c) => c.destination));
+        const isGuided = (o) => Boolean(o) && (guided.has(o) || isGuided(o.parent));
         const tail = new Set(this.tail.map((t) => t.joint));
         this.cloth = [...manager.joints]
           .filter((j) => !tail.has(j))
@@ -398,7 +413,7 @@
             joint,
             stiffness: joint.settings.stiffness,
             gravity: joint.settings.gravityDir.clone().multiplyScalar(joint.settings.gravityPower),
-            hangs: /skirt|dress|cloth|coat|tops/i.test(joint.bone.name),
+            down: isGuided(joint.bone) ? 0 : /skirt|dress|cloth|coat|tops/i.test(joint.bone.name) ? 0.8 : 0.4,
           }));
       }
       const calm = Math.min(1, this.sit * 5);
@@ -407,7 +422,7 @@
       for (const c of this.cloth) {
         c.joint.settings.stiffness = c.stiffness * (1 + 4 * calm * (1 - this.sit * this.sit));
         this._v.copy(c.gravity);
-        this._v.y -= (c.hangs ? 0.8 : 0.4) * calm;
+        this._v.y -= c.down * calm;
         const len = this._v.length();
         c.joint.settings.gravityPower = len;
         if (len > 1e-6) c.joint.settings.gravityDir.copy(this._v).divideScalar(len);

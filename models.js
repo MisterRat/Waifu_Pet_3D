@@ -117,6 +117,7 @@ function describe(m, shared) {
     url: m.url,
     error: info.error || null,
     hasTail: Boolean(info.hasTail),
+    clothes: info.clothes || [], // pieces that can be taken off
     faces: Faces.buildFaces(info.expressions || [], facesCfg), // tag -> expression weights
     expressions: info.expressions || [],
     idleFiles: files.filter(isIdle),
