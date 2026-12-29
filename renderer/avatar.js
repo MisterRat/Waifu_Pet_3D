@@ -123,6 +123,7 @@
       this.bottom = box.min.y;
       this.height = Math.max(0.1, box.max.y - box.min.y);
       this.halfWidth = Math.max(box.max.x, -box.min.x, this.height * 0.2);
+      this.collisions = this.flags.nocollide ? null : new window.WaifuCollisions.Collisions(this);
       if (vrm.springBoneManager) vrm.springBoneManager.reset();
       for (let i = 0; i < 45; i++) vrm.update(1 / 60);
       this.resize();
@@ -664,6 +665,8 @@
         this.settleCloth();
       }
       this.vrm.update(dt);
+      // Touching: only now is it known where her clothes are.
+      if (!this.flags.nomotion && this.collisions && this.collisions.update(dt)) this.vrm.humanoid.update();
       this.renderer.render(this.scene, this.camera);
     }
   }

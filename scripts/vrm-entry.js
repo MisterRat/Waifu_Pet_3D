@@ -5,7 +5,7 @@ export {
   Scene, Vector3, WebGLRenderer,
 } from "three";
 export { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-export { VRMLoaderPlugin, VRMUtils } from "@pixiv/three-vrm";
+export { VRMLoaderPlugin, VRMSpringBoneCollider, VRMUtils } from "@pixiv/three-vrm";
 export {
   VRMAnimationLoaderPlugin, createVRMAnimationHumanoidTracks, createVRMAnimationExpressionTracks,
 } from "@pixiv/three-vrm-animation";

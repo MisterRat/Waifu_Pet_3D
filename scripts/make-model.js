@@ -578,7 +578,7 @@ for (const s of [1, -1]) {
 }
 {
   const LEVELS = [0.85, 0.775, 0.7, 0.625, 0.555]; // skirt bones, top to hem
-  const COUNT = 12;
+  const COUNT = 16;
   // Half width, half depth and z of the skirt at each height
   const SHAPE = [[1.045, 0.114, 0.081, 0.003], [1.0, 0.134, 0.101, -0.003], [0.94, 0.174, 0.142, -0.014], [0.86, 0.2, 0.17, -0.018], [0.74, 0.224, 0.185, -0.005], [0.555, 0.262, 0.228, 0]];
   const at = (y) => {
@@ -611,7 +611,7 @@ for (const s of [1, -1]) {
       const [rx, rz, z] = at(y);
       return [Math.sin(a) * rx, y, z + Math.cos(a) * rz];
     }));
-    springs.push({ name: "Skirt", joints: names, stiffness: 0.7, drag: 0.5, gravity: 0.05, radius: 0.012 });
+    springs.push({ name: "Skirt", joints: names, stiffness: 0.7, drag: 0.5, gravity: 0.05, radius: 0.022 });
     return names;
   });
   const weight = (y, a) => {
@@ -853,7 +853,7 @@ const json = {
         { node: boneId("h:hips"), shape: { sphere: { offset: [0, -0.03, -0.01], radius: 0.11 } } },
         ...["left", "right"].map((side) => ({
           node: boneId(`h:${side}UpperLeg`),
-          shape: { capsule: { offset: [0, -0.03, 0.005], radius: 0.082, tail: [side === "left" ? -0.006 : 0.006, -0.38, 0.004] } },
+          shape: { capsule: { offset: [0, -0.03, 0.005], radius: 0.074, tail: [side === "left" ? -0.006 : 0.006, -0.38, 0.004] } },
         })),
       ],
       colliderGroups: [{ name: "body", colliders: [0, 1, 2] }, { name: "legs", colliders: [3, 4] }],

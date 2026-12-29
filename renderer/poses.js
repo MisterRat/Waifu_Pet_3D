@@ -352,8 +352,8 @@
     f.abs.hips = [0, 0, 0];
     f.abs.spine = [lean + 0.03 * s, 0, 0];
     // Hands together in her lap
-    both(f.abs, "UpperArm", [0.75 * s, -0.06 - 0.2 * s, -1.24 - 0.06 * s]);
-    both(f.abs, "LowerArm", [0, -0.28 - 0.42 * s, 0]);
+    both(f.abs, "UpperArm", [0.92 * s, -0.06 - 0.23 * s, -1.24 - 0.1 * s]);
+    both(f.abs, "LowerArm", [0, -0.28 - 0.5 * s, 0]);
     return f;
   }
 
