@@ -551,7 +551,7 @@ test("bundled model: Mochi is complete", () => {
   assert.deepStrictEqual(inspectModel("Mochi").checks.filter((c) => c.level !== "ok"), []);
   assert.deepStrictEqual(Object.keys(m.faces).sort(), Object.keys(Faces.RECIPES).sort());
   assert.ok(m.hasTail);
-  assert.deepStrictEqual(m.clothes.map((c) => c.name), ["Dress", "Bow", "T-shirt", "Leggings", "Socks", "Shoes"]);
+  assert.deepStrictEqual(m.clothes.map((c) => c.name), ["Dress", "Bow", "T-shirt", "Leggings", "Socks", "Boots", "Lace collar", "Choker", "Earring"]);
   const { bones } = require("../vrmInfo").vrmInfo(path.join(__dirname, "..", "models", "Mochi", "Mochi.vrm"));
   for (const b of ["leftToes", "rightIndexDistal", "leftThumbMetacarpal", "rightShoulder"]) assert.ok(bones.includes(b), b);
 });

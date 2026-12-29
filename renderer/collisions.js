@@ -1,5 +1,10 @@
 // collisions.js — keeps her hands and forearms out of her body and clothes, and
-// her skirt, hair and tail out of the ground. Works on any VRM model.
+// her skirt, hair, tail and accessories out of her body and the ground. Works on
+// any VRM model.
+//
+// What hangs from her (spring bones) meets a shape for every part of her body:
+// head, neck, trunk, arms, hands, legs and feet, each as thick as this model is
+// there. A model may bring shapes of its own; those stay.
 //
 // The surface of her body and of the clothes she wears is sampled once as
 // points with a direction (outwards). Every frame, after she has been posed and
@@ -18,6 +23,8 @@
   const ASIDE = 0.036; // how far beside a sample it still counts
   // Ways out: [to her side, up, forwards]
   const WAYS = [[0, 1, 0], [0, 0, 1], [1, 0, 0], [0, 1, 1], [0, 2, 1], [1, 1, 0], [1, 0, 1], [1, 1, 1]].map((v) => v.map((x) => x / Math.hypot(...v)));
+  // Spring bones that are part of the body, not something that hangs from it
+  const BODY = /bust|breast|boob|mune|oppai|胸|乳/i;
   const FINGERS = ["Index", "Middle", "Ring", "Little"];
 
   class Collisions {
@@ -27,6 +34,7 @@
       this.size = avatar.height / 1.6;
       this.arms = ["left", "right"].map((side) => this.findArm(side)).filter(Boolean);
       this.collect();
+      this.addBody();
       this.addGround();
       this._q = new K.Quaternion();
       this._q2 = new K.Quaternion();
@@ -85,6 +93,7 @@
       vrm.scene.traverse((mesh) => {
         const g = mesh.isSkinnedMesh && mesh.geometry;
         if (!g || !g.index || !g.attributes.normal || !g.attributes.skinIndex) return;
+        if ([].concat(mesh.material).every((m) => m.transparent)) return; // lace and the like lie on something
         const { skinIndex, skinWeight, normal } = g.attributes;
         const bones = mesh.skeleton.bones;
         const kept = bones.map((b) => /^(hips|spine|chest|upperChest|(left|right)(Upper|Lower)Leg)$/.test(owner(b)));
@@ -143,6 +152,184 @@
       return out.applyMatrix4(mesh.matrixWorld).sub(p).normalize();
     }
 
+    /** Shapes for the parts of her body, for everything that hangs from her. */
+    addBody() {
+      const { vrm } = this.a;
+      const manager = vrm.springBoneManager;
+      this.shapes = [];
+      if (!manager || !manager.joints.size) return;
+      const raw = (n) => vrm.humanoid.getRawBoneNode(n);
+      const loose = new Set();
+      for (const j of manager.joints) loose.add(j.bone);
+      const points = this.skinPoints(loose);
+      const at = (o) => new K.Vector3().setFromMatrixPosition(o.matrixWorld);
+      const middle = (list) => list.sort((a, b) => a - b)[Math.floor(list.length / 2)];
+      const add = (name, bone, a, b, r, arm = false) => {
+        if (!(r > 0.004 * this.size)) return;
+        const inv = bone.matrixWorld.clone().invert();
+        this.shapes.push({ name, bone, r, arm, a0: a.clone().applyMatrix4(inv), b0: b.clone().applyMatrix4(inv), a: a.clone(), b: b.clone() });
+      };
+      /** A limb from bone `from` to `to` (or `beyond` times as far as the bone before it). */
+      const limb = (from, to, { beyond = 0, arm = false, bones = [from] } = {}) => {
+        const bone = raw(from);
+        if (!bone) return;
+        const a = at(bone);
+        const end = raw(to);
+        if (!end) return;
+        const b = at(end);
+        if (beyond) b.lerp(a, -beyond);
+        const line = b.clone().sub(a);
+        const len = line.lengthSq();
+        if (len < 1e-8) return;
+        const far = [];
+        for (const n of bones) for (const p of points.get(raw(n)) || []) {
+          const d = p.clone().sub(a);
+          const t = d.dot(line) / len;
+          if (t > 0.15 && t < 0.85) far.push(d.addScaledVector(line, -t).length());
+        }
+        if (far.length < 6) return;
+        const r = middle(far);
+        // The ends are round: keep them within the limb.
+        const cut = Math.min(0.45, (0.6 * r) / Math.sqrt(len));
+        add(from, bone, a.clone().addScaledVector(line, cut), b.clone().addScaledVector(line, -cut), r, arm);
+      };
+      for (const side of ["left", "right"]) {
+        limb(side + "UpperArm", side + "LowerArm", { arm: true });
+        limb(side + "LowerArm", side + "Hand", { arm: true });
+        const fingers = FINGERS.flatMap((f) => ["Proximal", "Intermediate", "Distal"].map((j) => side + f + j));
+        limb(side + "Hand", raw(side + "MiddleProximal") ? side + "MiddleProximal" : side + "Hand", { arm: true });
+        limb(side + "MiddleProximal", side + "MiddleDistal", { arm: true, beyond: 0.3, bones: fingers });
+        limb(side + "UpperLeg", side + "LowerLeg");
+        limb(side + "LowerLeg", side + "Foot");
+        limb(side + "Foot", side + "Toes", { beyond: 0.3 });
+      }
+      limb("neck", "head");
+      // Trunk and head are not round: a bar as wide and as deep as she is there.
+      for (const n of ["hips", "spine", "chest", "upperChest", "head"]) {
+        const own = points.get(raw(n));
+        if (!own || own.length < 12) continue;
+        const span = (k, list = own) => {
+          const v = list.map((p) => p[k]).sort((a, b) => a - b);
+          return [v[Math.floor(v.length * 0.04)], v[Math.floor(v.length * 0.96)]];
+        };
+        const [y0, y1] = span("y");
+        const rows = n === "head" ? 1 : Math.max(1, Math.round((y1 - y0) / (0.09 * this.size)));
+        for (let i = 0; i < rows; i++) {
+          const [lo, hi] = [y0 + ((y1 - y0) * i) / rows, y0 + ((y1 - y0) * (i + 1)) / rows];
+          const band = own.filter((p) => p.y >= lo && p.y <= hi);
+          if (band.length < 8) continue;
+          const [[x0, x1], [z0, z1]] = [span("x", band), span("z", band)];
+          const r = 0.5 * Math.min(x1 - x0, z1 - z0);
+          const half = Math.max(0, (x1 - x0) / 2 - r);
+          const c = new K.Vector3((x0 + x1) / 2, (lo + hi) / 2, (z0 + z1) / 2);
+          add(n, raw(n), c.clone().setX(c.x - half), c.clone().setX(c.x + half), r);
+        }
+      }
+      const group = (joint) => {
+        const owner = this.ownerOf(joint.bone);
+        const cloth = /hips|spine|chest|leg/i.test(owner);
+        // As she stands now everything hangs as its maker meant it to: what is
+        // inside a shape already may stay that deep, but no deeper.
+        joint.bone.updateWorldMatrix(true, true);
+        const tip = joint.child ? at(joint.child) : joint.bone.localToWorld(joint.initialLocalChildPosition.clone());
+        const size = joint.settings.hitRadius * new K.Vector3().setFromMatrixScale(joint.bone.matrixWorld).x;
+        const shapes = [];
+        for (const s of this.shapes) {
+          // Hands rest on clothes (below): cloth only gives way when they go through it.
+          const r = s.r - (cloth && s.arm ? size * 0.4 : 0);
+          const gap = this.gap(s, tip, null) - r - size;
+          shapes.push({ s, r: r + Math.min(0, gap) });
+        }
+        const push = new K.Vector3();
+        const collider = (list) => new K.VRMSpringBoneCollider({
+          calculateCollision: (_, p, radius, out) => {
+            let worst = 0;
+            for (const { s, r } of list) {
+              if (r <= 0) continue;
+              const d = this.gap(s, p, push) - r - radius;
+              if (d < worst) {
+                worst = d;
+                out.copy(push);
+              }
+            }
+            return worst;
+          },
+        });
+        const all = collider(shapes);
+        // Between her arm and her side, a sleeve goes with the arm it is on.
+        const own = collider(shapes.filter(({ s }) => s.name === owner));
+        return { name: "body", colliders: [all, all, own], shapes };
+      };
+      for (const joint of manager.joints) {
+        if (BODY.test(joint.bone.name)) continue; // part of her body itself
+        joint.colliderGroups = [...joint.colliderGroups, group(joint)];
+      }
+    }
+
+    /** Distance from p to the middle line of shape s; `out` = the way there. */
+    gap(s, p, out) {
+      const [x, y, z] = [s.b.x - s.a.x, s.b.y - s.a.y, s.b.z - s.a.z];
+      const len = x * x + y * y + z * z;
+      const t = len < 1e-10 ? 0 : Math.max(0, Math.min(1, ((p.x - s.a.x) * x + (p.y - s.a.y) * y + (p.z - s.a.z) * z) / len));
+      const [dx, dy, dz] = [p.x - s.a.x - x * t, p.y - s.a.y - y * t, p.z - s.a.z - z * t];
+      const d = Math.hypot(dx, dy, dz);
+      if (out) d > 1e-6 ? out.set(dx / d, dy / d, dz / d) : out.set(0, 0, 1);
+      return d;
+    }
+
+    /** The part of her body something hangs from: a humanoid bone name, "" for a tail. */
+    ownerOf(bone) {
+      const { humanBones } = this.a.vrm.humanoid;
+      for (let o = bone; o; o = o.parent) {
+        if (Poses.isTailBone(o.name)) return "";
+        for (const n of Object.keys(humanBones)) if (humanBones[n].node === o) return n;
+      }
+      return "";
+    }
+
+    /** Points of her body and tight clothes per humanoid bone (Map: node -> positions in the rest pose). */
+    skinPoints(loose) {
+      const { vrm } = this.a;
+      const names = new Set(Object.keys(vrm.humanoid.humanBones).map((n) => vrm.humanoid.getRawBoneNode(n)).filter(Boolean));
+      const home = (o) => {
+        for (; o; o = o.parent) {
+          if (loose.has(o) && !BODY.test(o.name)) return null;
+          if (names.has(o)) return o;
+        }
+        return null;
+      };
+      const found = new Map();
+      vrm.scene.traverse((mesh) => {
+        const g = mesh.isSkinnedMesh && mesh.geometry;
+        if (!g || !g.index || !g.attributes.skinIndex) return;
+        for (let o = mesh; o; o = o.parent) if (o.userData.clothing) return; // may be taken off
+        const { skinIndex, skinWeight, position } = g.attributes;
+        const homes = mesh.skeleton.bones.map(home);
+        const seen = new Set();
+        const every = Math.max(1, Math.floor(g.index.count / 24000));
+        for (let k = 0; k < g.index.count; k += every) {
+          const i = g.index.getX(k);
+          if (seen.has(i)) continue;
+          seen.add(i);
+          let best = 0;
+          for (let j = 1; j < 4; j++) if (skinWeight.getComponent(i, j) > skinWeight.getComponent(i, best)) best = j;
+          const bone = homes[skinIndex.getComponent(i, best)];
+          if (!bone) continue;
+          if (!found.has(bone)) found.set(bone, []);
+          found.get(bone).push(mesh.getVertexPosition(i, new K.Vector3().fromBufferAttribute(position, i)).applyMatrix4(mesh.matrixWorld));
+        }
+      });
+      return found;
+    }
+
+    /** Where her body is now, for what hangs from her. */
+    moveShapes() {
+      for (const s of this.shapes) {
+        s.a.copy(s.a0).applyMatrix4(s.bone.matrixWorld);
+        s.b.copy(s.b0).applyMatrix4(s.bone.matrixWorld);
+      }
+    }
+
     /**
      * The ground she stands on also stops what hangs from her. Cloth that hangs
      * straight down can't be pushed up, so it is spread outwards as well.
@@ -171,8 +358,8 @@
 
     /** Move the arms out of what they are in. Returns whether a bone was changed. */
     update(dt) {
-      if (!this.arms.length) return false;
       this.a.vrm.scene.updateMatrixWorld(true);
+      if (!this.arms.length) return false;
       const visible = new Map();
       const shown = (mesh) => {
         if (!visible.has(mesh)) {
@@ -182,11 +369,18 @@
         }
         return visible.get(mesh);
       };
-      const near = this.arms.map((arm) => this.nearby(arm, shown));
+      // With a lot of cloth around her hands, they take turns.
+      this.frame = (this.frame || 0) + 1;
+      const waits = (arm, i) => dt > 0 && arm.near && arm.near.length > 900 && (this.frame + i) % 2 === 0;
+      const near = this.arms.map((arm, i) => {
+        arm.rests = waits(arm, i);
+        const list = this.nearby(arm, shown, arm.rests);
+        return arm.rests ? arm.near : (arm.near = list);
+      });
       let changed = false;
       this.arms.forEach((arm, i) => {
         this.layFlat(arm, near[i], dt);
-        this.solve(arm, near[i]);
+        if (!arm.rests) this.solve(arm, near[i]);
         // Out quickly, back gently.
         const rate = arm.want.lengthSq() > arm.off.lengthSq() ? 40 : 8;
         arm.off.lerp(arm.want, dt > 0 ? 1 - Math.exp(-dt * rate) : 1);
@@ -225,7 +419,7 @@
       for (const pt of arm.points.slice(2)) pt.p.sub(wrist).applyQuaternion(arm.held).add(wrist);
     }
 
-    nearby(arm, shown) {
+    nearby(arm, shown, armOnly = false) {
       const far = NEAR * this.size;
       const box = { min: new K.Vector3(Infinity, Infinity, Infinity), max: new K.Vector3(-Infinity, -Infinity, -Infinity) };
       for (const pt of arm.points) {
@@ -235,6 +429,7 @@
         box.min.min(pt.p);
         box.max.max(pt.p);
       }
+      if (armOnly) return null;
       box.min.subScalar(far);
       box.max.addScalar(far);
       const inside = (v) => v.x > box.min.x && v.y > box.min.y && v.z > box.min.z && v.x < box.max.x && v.y < box.max.y && v.z < box.max.z;
@@ -355,5 +550,5 @@
     }
   }
 
-  window.WaifuCollisions = { Collisions };
+  window.WaifuCollisions = { Collisions, BODY };
 })();

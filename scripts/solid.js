@@ -159,9 +159,10 @@ function mesh(f, [min, max], step, open = false) {
   });
   // Where a cut meets the surface, pull the corner onto both for a clean hem.
   const normals = flat.map((p, i) => {
-    if (!f.parts) return gradient(f, p);
-    const near = f.parts.filter((g) => Math.abs(g(...p)) < step * 0.85);
-    if (near.length < 2 || near[0] !== f.parts[0]) return gradient(f, p);
+    const parts = f.edges || f.parts;
+    if (!parts) return gradient(f, p);
+    const near = parts.filter((g) => Math.abs(g(...p)) < step * 0.85);
+    if (near.length < 2 || near[0] !== parts[0]) return gradient(f, p);
     let q = p;
     for (let r = 0; r < 4; r++) for (const g of near.slice().reverse()) q = onSurface(g, q, 1);
     if (Math.hypot(...q.map((x, k) => x - p[k])) < step) flat[i] = q;

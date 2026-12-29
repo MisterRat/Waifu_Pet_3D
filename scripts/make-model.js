@@ -11,7 +11,14 @@
 
 const fs = require("fs");
 const path = require("path");
+const zlib = require("zlib");
 const Solid = require("./solid");
+
+/** sRGB hex -> linear colour. */
+const linear = (hex) => [1, 3, 5].map((i) => {
+  const v = parseInt(hex.slice(i, i + 2), 16) / 255;
+  return +(v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4).toFixed(5);
+});
 
 // --- Skeleton: name -> [parent, x, y, z]; "h:" marks VRM humanoid bones ---
 // An adult of 1.68 m, about seven heads tall.
@@ -23,6 +30,7 @@ const BONES = {
   "h:neck": ["h:chest", 0, 1.375, -0.012],
   "h:head": ["h:neck", 0, 1.455, 0],
 };
+for (const [side, s] of [["left", 1], ["right", -1]]) BONES[`h:${side}Eye`] = ["h:head", 0.0325 * s, 1.548, 0.0662];
 const FINGERS = [
   // name, z of the knuckle, length, radius
   ["Index", 0.028, 0.07, 0.0088], ["Middle", 0.0095, 0.077, 0.009], ["Ring", -0.009, 0.071, 0.0086], ["Little", -0.0265, 0.056, 0.0078],
@@ -51,13 +59,29 @@ for (const [side, s] of [["left", 1], ["right", -1]]) {
     });
   }
 }
-// The head, hair and ears are drawn around a head of their own size, then scaled
-// down onto the neck.
+// The hair and cat ears are drawn around a head of their own size, then fitted
+// to hers.
 let headSpace = true;
-const HEAD_SCALE = 0.74;
-const toHead = ([x, y, z]) => [x * HEAD_SCALE, 1.455 + (y - 0.64) * HEAD_SCALE, z * HEAD_SCALE];
-/** Bones that copy part of another bone's rotation: name -> { source, weight }. */
+const HEAD_SCALE = [0.5, 0.715, 0.645];
+const toHead = ([x, y, z]) => [x * HEAD_SCALE[0], 1.462 + (y - 0.64) * HEAD_SCALE[1], z * HEAD_SCALE[2] - 0.013];
+/** Bones that follow another: name -> { source, weight, kind }; kind = "rotation", "roll" or "aim". */
 const FOLLOW = {};
+// Twist bones: the top of a limb points where the limb points but doesn't roll
+// with it, and the end of the forearm rolls with the hand, so nothing is wrung.
+for (const [side, s] of [["left", 1], ["right", -1]]) {
+  const b = (n) => `h:${side}${n}`;
+  const at = (n) => BONES[b(n)].slice(1);
+  BONES[`ArmHold${side}`] = [b("Shoulder"), ...at("UpperArm")];
+  FOLLOW[`ArmHold${side}`] = { source: b("LowerArm"), weight: 1, kind: "aim", axis: s > 0 ? "PositiveX" : "NegativeX" };
+  BONES[`ForearmRoll${side}`] = [b("LowerArm"), 0.53 * s, ARM_Y, -0.004];
+  FOLLOW[`ForearmRoll${side}`] = { source: b("Hand"), weight: 0.9, kind: "roll", axis: "X" };
+  const [x, y, z] = at("UpperLeg");
+  BONES[`ThighAim${side}`] = [b("UpperLeg"), x, y - 0.3, z];
+  BONES[`ThighHold${side}`] = ["h:hips", x, y, z];
+  FOLLOW[`ThighHold${side}`] = { source: `ThighAim${side}`, weight: 1, kind: "aim", axis: "NegativeY" };
+  BONES[`Bust${side}`] = ["h:chest", 0.05 * s, 1.212, 0.02];
+  BONES[`Bust${side}_1`] = [`Bust${side}`, 0.06 * s, 1.196, 0.112];
+}
 /** A chain of bones along points; returns their names. */
 function chain(name, parent, pts) {
   if (headSpace) pts = pts.map(toHead);
@@ -74,6 +98,25 @@ const V = {
   cross: (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]],
   norm: (a) => V.mul(a, 1 / (Math.hypot(...a) || 1)),
 };
+/** A picture as PNG data; colour(u, v) -> [r, g, b] in 0..255, or [r, g, b, a]. */
+function png(w, h, colour) {
+  const size = colour(0.5, 0.5).length;
+  const raw = Buffer.alloc((w * size + 1) * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) colour((x + 0.5) / w, (y + 0.5) / h).forEach((v, i) => (raw[y * (w * size + 1) + 1 + x * size + i] = Math.round(v)));
+  const chunk = (type, data) => {
+    const body = Buffer.concat([Buffer.from(type), data]);
+    const out = Buffer.alloc(body.length + 8);
+    out.writeUInt32BE(data.length, 0);
+    body.copy(out, 4);
+    out.writeUInt32BE(zlib.crc32(body), body.length + 4);
+    return out;
+  };
+  const head = Buffer.alloc(13);
+  head.writeUInt32BE(w, 0);
+  head.writeUInt32BE(h, 4);
+  head.set([8, size === 4 ? 6 : 2, 0, 0, 0], 8);
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", head), chunk("IDAT", zlib.deflateSync(raw, { level: 9 })), chunk("IEND", Buffer.alloc(0))]);
+}
 const lerp = (a, b, t) => a + (b - a) * t;
 const clamp01 = (t) => Math.min(1, Math.max(0, t));
 
@@ -81,8 +124,7 @@ const clamp01 = (t) => Math.min(1, Math.max(0, t));
 const parts = []; // { mesh, material, pos, nrm, joints, weights, index, morphs }
 function part(mesh, material, verts, index, morphs = {}) {
   if (headSpace) {
-    verts = verts.map((v) => ({ ...v, p: toHead(v.p) }));
-    morphs = Object.fromEntries(Object.entries(morphs).map(([k, list]) => [k, list.map((d) => V.mul(d, HEAD_SCALE))]));
+    verts = verts.map((v) => ({ ...v, p: toHead(v.p), n: V.norm(v.n.map((c, i) => c / HEAD_SCALE[i])) }));
   }
   parts.push({ mesh, material, verts, index, morphs });
 }
@@ -172,132 +214,349 @@ const joint = (a, b, at, soft) => (t) => {
   return f <= 0 ? { [a]: 1 } : f >= 1 ? { [b]: 1 } : { [a]: 1 - f, [b]: f };
 };
 
-// --- Head ---
-const HEAD = [0, 0.775, 0];
-const HR = [0.168, 0.158, 0.155];
-// Below the eyes the face narrows to a chin and gets longer.
-const JAW = 1.13;
-const jaw = (d) => (d < 0 ? 1 - 0.3 * Math.abs(d) ** 2.4 : 1); // d = height from the centre, -1..1
-const headWarp = (p) => {
-  const d = (p[1] - HEAD[1]) / HR[1];
-  const back = p[2] < 0 && d < 0 ? 1 - 0.12 * d * d : 1;
-  return [p[0] * jaw(d), HEAD[1] + d * HR[1] * (d < 0 ? JAW : 1), p[2] * back];
+// --- Face: modelled like the body, in metres around a point between her eyes ---
+headSpace = false;
+const FACE = [0, 1.548, 0];
+const { ball: fBall, limb: fLimb, blend: fBlend, press: fPress, twin: fTwin } = Solid;
+const EYE = { x: 0.0325, y: 0, z: 0.0662, r: 0.0155, w: 0.0172, up: 0.0087, low: 0.0057 };
+const eyeball = (grow) => fTwin(fBall([EYE.x, EYE.y, EYE.z], [EYE.r + grow, EYE.r + grow, EYE.r + grow]));
+/** Upper and lower edge of the eye opening at ax from the middle of the face; the outer corner sits higher. */
+const lidEdges = (ax) => {
+  const u = (ax - EYE.x) / EYE.w;
+  const k = Math.max(0, 1 - Math.abs(u) ** 2.3);
+  const tilt = 0.0014 * u;
+  return [EYE.y + tilt + EYE.up * k ** 0.8, EYE.y + tilt - EYE.low * k];
 };
-ellipsoid("Body", "skin", HEAD, HR, "h:head", 24, 32, headWarp);
-/** Point on the face at (x, y) relative to the head centre, `lift` in front of the skin. */
-function onFace(x, y, lift) {
-  const d = y / HR[1] / (y < 0 ? JAW : 1);
-  const s = 1 - (x / (HR[0] * jaw(d))) ** 2 - d * d;
-  const z = HR[2] * Math.sqrt(Math.max(0.02, s));
-  return [HEAD[0] + x, HEAD[1] + y, HEAD[2] + z + lift];
-}
+const MOUTH = { y: -0.0665, w: 0.0232 };
+const lips = [
+  fTwin(fBlend(0.003, fLimb([0.0028, -0.0609, 0.0873], [0.012, -0.0626, 0.0843], 0.0036, 0.003), fLimb([0.012, -0.0624, 0.0842], [0.0228, -0.0662, 0.0772], 0.003, 0.0013))),
+  fTwin(fBlend(0.003, fLimb([0, -0.0729, 0.0856], [0.011, -0.0714, 0.0831], 0.0045, 0.0039), fLimb([0.011, -0.0714, 0.0831], [0.0228, -0.067, 0.0772], 0.0039, 0.0013))),
+];
+const cavity = fBlend(0.004, fBall([0, -0.0675, 0.066], [0.0225, 0.013, 0.0165]), fBall([0, MOUTH.y, 0.08], [0.0205, 0.0019, 0.022]));
+const skull = (() => {
+  let f = fBlend(0.045,
+    fBall([0, 0.034, -0.014], [0.0725, 0.085, 0.092]), // cranium
+    fBall([0, -0.018, 0.014], [0.0525, 0.085, 0.0675]), // face
+    fBall([0, 0.05, 0.03], [0.054, 0.04, 0.047]), // forehead
+  );
+  f = fBlend(0.024, f,
+    fTwin(fBall([0.0425, -0.027, 0.044], [0.0195, 0.018, 0.022])), // cheekbones
+    fTwin(fBall([0.0275, -0.054, 0.0455], [0.0235, 0.031, 0.0265])), // cheeks
+    fTwin(fLimb([0.045, -0.042, -0.006], [0.0315, -0.0775, 0.022], 0.0112, 0.0098)), // jaw
+    fTwin(fLimb([0.0315, -0.0775, 0.022], [0.0165, -0.0935, 0.045], 0.0098, 0.0095)),
+    fTwin(fLimb([0.0165, -0.0935, 0.045], [0.004, -0.0985, 0.061], 0.0095, 0.0092)),
+    fBall([0, -0.0975, 0.0665], [0.0108, 0.0115, 0.0112]), // chin
+    fBall([0, -0.067, 0.066], [0.03, 0.02, 0.0185]), // behind the lips
+    fTwin(fLimb([0.013, 0.024, 0.0735], [0.046, 0.025, 0.057], 0.0068, 0.0065)), // brows
+  );
+  f = fPress(0.018, f, fTwin(fBall([0.03, 0.001, 0.0955], [0.02, 0.0115, 0.0125]))); // eye sockets
+  f = fPress(0.012, f, fBall([0, -0.0845, 0.0965], [0.016, 0.0035, 0.0085])); // under the lower lip
+  f = fBlend(0.013, f,
+    fLimb([0, 0.008, 0.0752], [0, -0.029, 0.0925], 0.0046, 0.0055), // bridge of the nose
+  );
+  f = fBlend(0.007, f, fBall([0, -0.0342, 0.0958], [0.0071, 0.0066, 0.0072]), fTwin(fBall([0.0083, -0.0378, 0.0868], [0.0047, 0.0046, 0.0068])));
+  f = fPress(0.0025, f, fTwin(fBall([0.0046, -0.0423, 0.0915], [0.0021, 0.0022, 0.0034]))); // nostrils
+  f = fPress(0.004, f, fLimb([0, -0.0475, 0.0915], [0, -0.054, 0.0925], 0.0013, 0.0018)); // groove under the nose
+  f = fBlend(0.0035, f, ...lips);
+  return fBlend(0.0075, f, eyeball(0.0026)); // eyelids lie on the eyeballs
+})();
+/** Open where the eyes and the mouth are; warp() closes the lips. */
+const head = (() => {
+  const opening = (x, y, z) => {
+    const [top, bottom] = lidEdges(Math.abs(x));
+    return Math.max(y - top, bottom - y, EYE.z + 0.004 - z, Math.abs(Math.abs(x) - EYE.x) - EYE.w);
+  };
+  const f = (x, y, z) => Math.max(skull(x, y, z), -cavity(x, y, z), -opening(x, y, z));
+  return Object.assign(f, { edges: [skull, (x, y, z) => (z > EYE.z + 0.004 ? -opening(x, y, z) : 1)] }); // clean rims for the eyelids
+})();
 
+const ease = (t) => {
+  t = clamp01(t);
+  return t * t * (3 - 2 * t);
+};
 /**
- * A flat patch on the face. shape(r, a) gives its outline as [x, y] for radius
- * 0..1 and angle; morphs: name -> shape or { shape, lift }.
+ * Move a point of the face. Everything on it (skin, lashes, brows, teeth) goes
+ * through this, so it all stays together. m:
+ *   blinkL/R 0..1, squint 0..1 (lower lids up), wide, open (jaw), smile (+/-),
+ *   spread, pucker, brow (up/down), inner (inner end of the brows up/down)
  */
-function facePatch(material, lift, shape, morphs = {}, rings = 5, segs = 28) {
-  const pts = [];
-  for (let r = 0; r <= rings; r++) for (let s = 0; s <= segs; s++) pts.push([r / rings, (s / segs) * Math.PI * 2]);
-  const verts = pts.map(([r, a]) => {
-    const [x, y] = shape(r, a);
-    return { p: onFace(x, y, lift), n: V.norm([x * 1.5, y * 1.5, 0.15]), w: solid("h:head") };
-  });
-  const index = [];
-  const id = (r, s) => r * (segs + 1) + s;
-  for (let r = 0; r < rings; r++) for (let s = 0; s < segs; s++) index.push(id(r, s), id(r + 1, s), id(r + 1, s + 1), id(r, s), id(r + 1, s + 1), id(r, s + 1));
-  const deltas = {};
-  for (const [name, m] of Object.entries(morphs)) {
-    const f = m.shape || m;
-    deltas[name] = pts.map(([r, a], i) => V.sub(onFace(...f(r, a), m.lift ?? lift), verts[i].p));
+function warp([x, y, z], m = {}, lift = 0) {
+  const v = (k) => (m[k] || 0) + (k === "smile" ? 0.34 * (1 - Math.abs(m[k] || 0)) : 0); // a hint of a smile at rest
+  const ax = Math.abs(x);
+  const s = x < 0 ? -1 : 1;
+  let [px, py, pz] = [ax, y, z];
+  // Eyelids slide over the eyeball
+  const q = [ax - EYE.x, y - EYE.y, z - EYE.z];
+  const far = Math.hypot(...q);
+  const onLid = q[2] > 0 ? 1 - ease((far - EYE.r - 0.004) / 0.008) : 0;
+  if (onLid > 0) {
+    const [top, bottom] = lidEdges(Math.min(EYE.x + EYE.w, Math.max(EYE.x - EYE.w, ax)));
+    const shut = Math.max(s > 0 ? v("blinkL") : v("blinkR"), v("lids"));
+    const meet = lerp(bottom + 0.0006, lerp(bottom, top, 0.55), v("squint"));
+    const middle = (top + bottom) / 2;
+    let dy = 0;
+    if (y > middle) dy = (1 - ease((y - top) / 0.0115)) * ((meet - top) * shut + 0.0022 * v("wide"));
+    else dy = (1 - ease((bottom - y) / 0.009)) * ((meet - 0.0003 - bottom) * Math.max(v("squint") * shut, v("squint") * 0.35) - 0.0008 * v("wide"));
+    dy *= onLid;
+    const ny = q[1] + dy;
+    // A lid that slides down lies flat on the eyeball, its lashes on top
+    const thin = lerp(far, lift ? EYE.r + 0.0046 + lift : Math.min(far, EYE.r + 0.0027), ease(Math.abs(dy) / 0.004));
+    const depth = thin * thin - q[0] * q[0] - ny * ny;
+    if ((lift || far < EYE.r + 0.0075) && depth > 0) pz = lerp(z, EYE.z + Math.sqrt(depth), onLid);
+    py += dy;
   }
-  part("Face", material, verts, index, deltas);
+  // Brows and the skin around them
+  const onBrow = Math.exp(-(((y - 0.0275) / 0.0125) ** 2)) * ease((0.066 - ax) / 0.016) * ease(z / 0.03);
+  if (onBrow > 0.001) {
+    const inner = 1 - clamp01((ax - 0.01) / 0.03);
+    py += onBrow * (0.0055 * v("brow") + 0.0058 * v("inner") * inner);
+    px -= onBrow * 0.0022 * Math.max(0, -v("inner")) * inner;
+  }
+  // Jaw and mouth
+  const inFront = ease((z - 0.012) / 0.04);
+  const lower = y < MOUTH.y;
+  const beside = clamp01(ax / MOUTH.w);
+  const lip = Math.exp(-(((y - MOUTH.y) / 0.0125) ** 2)) * ease((0.031 - ax) / 0.01) * inFront;
+  // The lips are modelled a little apart: at rest they touch.
+  const part = 0.0021 * Math.sqrt(Math.max(0, 1 - beside * beside));
+  const touch = Math.exp(-(((y - MOUTH.y) / 0.009) ** 2)) * inFront * (ax < MOUTH.w ? 1 : 0);
+  py += touch * part * (lower ? 1 : -1);
+  if (lower) {
+    const jaw = inFront * ease((0.062 - ax) / 0.045) * ease((y + 0.128) / 0.016);
+    const corner = y > MOUTH.y - 0.012 && ax < 0.034 ? 1 - ease((ax - 0.004) / (MOUTH.w - 0.003)) * (1 - ease((MOUTH.y - y) / 0.012)) : 1;
+    py -= 0.0165 * v("open") * jaw * corner;
+    pz -= 0.004 * v("open") * jaw * corner;
+  } else py += 0.0022 * v("open") * lip * (1 - beside * beside);
+  // Corners of the mouth, and the cheeks above them
+  const atCorner = Math.exp(-(((ax - 0.0235) / 0.0115) ** 2 + ((y - MOUTH.y) / 0.013) ** 2)) * inFront;
+  px += atCorner * (0.0042 * Math.max(0, v("smile")) + 0.0036 * v("spread") - 0.0075 * v("pucker"));
+  py += atCorner * 0.0058 * v("smile");
+  pz -= atCorner * 0.0022 * Math.max(0, v("smile"), v("spread"));
+  const onCheek = Math.exp(-(((ax - 0.036) / 0.015) ** 2 + ((y + 0.034) / 0.014) ** 2)) * inFront;
+  py += onCheek * 0.0026 * Math.max(0, v("smile"));
+  pz += onCheek * 0.0022 * Math.max(0, v("smile"));
+  // Rounded lips
+  px *= 1 - 0.3 * v("pucker") * lip;
+  pz += 0.0052 * v("pucker") * lip * (1 - 0.5 * beside);
+  return [px * s, py, pz];
+}
+const LOOKS = {
+  happy: { smile: 1, open: 0.3, lids: 0.34, squint: 0.6, brow: 0.35 },
+  angry: { smile: -0.45, brow: -0.7, inner: -1, lids: 0.2, squint: 0.25 },
+  sad: { smile: -0.75, brow: 0.1, inner: 1, lids: 0.24 },
+  relaxed: { smile: 0.55, lids: 0.3, squint: 0.2, brow: 0.15 },
+  surprised: { brow: 1, wide: 1, open: 0.55, pucker: 0.35 },
+  aa: { open: 0.95, spread: 0.1 },
+  ih: { open: 0.3, spread: 0.55 },
+  ou: { open: 0.22, pucker: 1 },
+  ee: { open: 0.24, spread: 1 },
+  oh: { open: 0.6, pucker: 0.65 },
+  blink: { blinkL: 1, blinkR: 1 },
+  blinkLeft: { blinkL: 1 },
+  blinkRight: { blinkR: 1 },
+  embarrassed: { smile: 0.15, inner: 0.7, lids: 0.18, blush: 1 },
+  excited: { smile: 0.9, open: 0.6, brow: 0.8, wide: 0.7 },
+};
+/** Add something to the face. `points` in face coordinates; colours are optional. */
+function facePart(material, points, normals, index, { colour, bone = "h:head", move = (p, m) => warp(p, m) } = {}) {
+  const place = (p) => V.add(p, FACE);
+  const rest = points.map((p, i) => move(p, {}, i));
+  const morphs = {};
+  for (const [name, m] of Object.entries(LOOKS)) morphs[name] = points.map((p, i) => V.sub(move(p, m, i), rest[i]));
+  part("Face", material, rest.map((p, i) => ({ p: place(p), n: normals[i], w: solid(bone), ...(colour ? { uv: colour(points[i]) } : {}) })), index, morphs);
 }
 
-const EYE = { x: 0.064, y: -0.018, w: 0.0315, h: 0.034 };
+// Skin: fine at the front, plain at the back. Lips and a little colour in the
+// cheeks are painted on a small picture, seen from the front.
+const PICTURE = { x: 0.08, top: 0.1, high: 0.22 };
+const faceUv = ([x, y]) => [0.5 + x / (2 * PICTURE.x), (PICTURE.top - y) / PICTURE.high];
+const mix = (a, b, k) => a.map((v, i) => lerp(v, b[i], clamp01(k)));
+const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+const bump = (x, y, cx, cy, rx, ry) => Math.exp(-(((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2));
+/** How far the skin reaches forward at x, y. */
+const skinZ = (x, y) => {
+  let [lo, hi] = [0.03, 0.12];
+  for (let i = 0; i < 14; i++) {
+    const m = (lo + hi) / 2;
+    skull(x, y, m) < 0 ? (lo = m) : (hi = m);
+  }
+  return lo;
+};
+const facePicture = png(512, 704, (u, v) => {
+  const x = Math.abs((u - 0.5) * 2 * PICTURE.x);
+  const y = PICTURE.top - v * PICTURE.high;
+  let c = rgb("#fbe9e2");
+  c = mix(c, rgb("#f0a7a5"), 0.3 * bump(x, y, 0.042, -0.033, 0.017, 0.012) + 0.22 * bump(x, y, 0, -0.036, 0.011, 0.008) + 0.12 * bump(x, y, 0, -0.1, 0.014, 0.01));
+  const [top, bottom] = lidEdges(x);
+  { // Smoky eyes: dark at the lashes, fading out towards the brows
+    const side = ease((EYE.w + 0.0075 - Math.abs(x - EYE.x - 0.0015)) / 0.011);
+    if (y > (top + bottom) / 2) c = mix(c, rgb("#4a2a48"), 0.85 * side * ease((0.0115 - Math.max(0, y - top)) / 0.0115) ** 1.3);
+    else c = mix(c, rgb("#6b3d58"), 0.6 * side * ease((0.0045 - Math.max(0, bottom - y)) / 0.0045));
+  }
+  if (x < 0.025) {
+    const t = Math.min(1, x / 0.0243);
+    const upper = MOUTH.y + 0.0094 * (1 - t ** 1.8) * (1 - 0.13 * Math.exp(-((x / 0.0026) ** 2)));
+    const lower = MOUTH.y - 0.0108 * (1 - t * t);
+    const on = ease((Math.min(upper - y, y - lower) + 0.0002) / 0.0008);
+    c = mix(c, rgb(y > MOUTH.y ? "#6d2540" : "#813049"), on);
+    c = mix(c, rgb("#c77d90"), on * 0.55 * bump(x, y, 0.004, -0.0725, 0.007, 0.0018));
+  }
+  return c;
+});
+const eyePicture = png(256, 256, (u, v) => {
+  const x = (u - 0.5) * 2;
+  const y = (0.5 - v) * 2;
+  const a = Math.hypot(x, y) / 0.62; // 1 = edge of the iris
+  const b = Math.atan2(y, x);
+  let c = mix(rgb("#fbf8f8"), rgb("#d9cfd8"), ease((y - 0.05) / 0.7) * 0.8 + ease((Math.abs(x) - 0.75) / 0.25) * 0.4);
+  const rays = 0.5 + 0.25 * Math.sin(b * 23) + 0.25 * Math.sin(b * 41 + 2);
+  let iris = mix(rgb("#5b4a94"), rgb("#c3aef0"), ease((0.35 - y / 0.62) / 1.5) * 0.85 + rays * 0.16 * (1 - a));
+  iris = mix(iris, rgb("#e9dcff"), 0.45 * ease((0.62 - Math.abs(a - 0.5) * 4) / 0.6) * ease((-y - 0.05) / 0.4));
+  iris = mix(iris, rgb("#231a40"), ease((a - 0.78) / 0.2) * 0.9 + ease((y - 0.12) / 0.5) * 0.45);
+  c = mix(c, iris, ease((1.02 - a) / 0.05));
+  return mix(c, rgb("#10111f"), ease((0.43 - a) / 0.06));
+});
+{
+  const front = Solid.mesh(Object.assign((x, y, z) => Math.max(head(x, y, z), 0.02 - z), { parts: [head, (x, y, z) => 0.02 - z], edges: [...head.edges, (x, y, z) => 0.02 - z] }), [[-0.078, -0.12, 0.016], [0.078, 0.1, 0.112]], 0.0026, true);
+  const [skinSide, mouthSide] = [[], []];
+  for (let i = 0; i < front.index.length; i += 3) {
+    const t = front.index.slice(i, i + 3);
+    const [x, y, z] = [0, 1, 2].map((k) => (front.points[t[0]][k] + front.points[t[1]][k] + front.points[t[2]][k]) / 3);
+    const inside = Math.abs(cavity(x, y, z)) < 0.0007 && z < 0.0775 && skull(x, y, z) < -0.0012;
+    (inside ? mouthSide : skinSide).push(...t);
+  }
+  /** Only the points these triangles use. */
+  const pick = (index) => {
+    const ids = new Map();
+    const out = index.map((i) => ids.get(i) ?? (ids.set(i, ids.size), ids.size - 1));
+    const of = (list) => [...ids.keys()].map((i) => list[i]);
+    return [of(front.points), of(front.normals), out];
+  };
+  facePart("face", ...pick(skinSide), { colour: faceUv });
+  facePart("mouth", ...pick(mouthSide));
+  const back = Solid.mesh(Object.assign((x, y, z) => Math.max(skull(x, y, z), z - 0.0215), { parts: [skull, (x, y, z) => z - 0.0215] }), [[-0.09, -0.13, -0.12], [0.09, 0.135, 0.03]], 0.008, true);
+  part("Body", "skin", back.points.map((p, i) => ({ p: V.add(p, FACE), n: back.normals[i], w: solid("h:head") })), back.index);
+}
+
 for (const s of [1, -1]) {
-  const own = s > 0 ? "blinkLeft" : "blinkRight";
-  const oval = (w, h, dx = 0, dy = 0) => (r, a) => [s * EYE.x + s * dx + Math.cos(a) * w * r, EYE.y + dy + Math.sin(a) * h * r];
-  /** The closed eye: the oval squashed to a line that sags (blink) or arches (happy). */
-  const line = (w, thick, bend, dy) => (r, a) => {
-    const x = Math.cos(a) * r;
-    return [s * EYE.x + x * w, EYE.y + dy + bend * (1 - x * x) + Math.sin(a) * r * thick * (1 - 0.6 * x * x)];
+  const bone = s > 0 ? "h:leftEye" : "h:rightEye";
+  // Eyeball, its front half
+  {
+    const ROWS = [0, 0.15, 0.3, 0.45, 0.6, 0.8, 1, 1.25, 1.5];
+    const COLS = 40;
+    const verts = [];
+    const index = [];
+    ROWS.forEach((a, r) => {
+      for (let c = 0; c <= COLS; c++) {
+        const b = (c / COLS) * Math.PI * 2;
+        const n = [Math.sin(a) * Math.sin(b), Math.sin(a) * Math.cos(b), Math.cos(a)];
+        verts.push({ p: V.add(FACE, [s * EYE.x + n[0] * EYE.r, EYE.y + n[1] * EYE.r, EYE.z + n[2] * EYE.r]), n, w: solid(bone), uv: [0.5 + n[0] / 2, 0.5 - n[1] / 2] });
+        if (r && c) {
+          const id = (i, j) => i * (COLS + 1) + j;
+          index.push(id(r - 1, c - 1), id(r, c), id(r, c - 1), id(r - 1, c - 1), id(r - 1, c), id(r, c));
+        }
+      }
+    });
+    part("Face", "eye", verts, index);
+  }
+  // Light in her eyes: stays where it is while they move
+  for (const [dx, dy, r] of [[0.0033, 0.0038, 0.0023], [-0.0032, -0.0033, 0.0011]]) {
+    const pts = [];
+    const index = [];
+    const at = (x, y) => [s * EYE.x + x, EYE.y + y, EYE.z + Math.sqrt((EYE.r + 0.0002) ** 2 - x * x - y * y)];
+    pts.push(at(dx, dy));
+    for (let i = 0; i < 16; i++) pts.push(at(dx + Math.sin((i / 8) * Math.PI) * r, dy + Math.cos((i / 8) * Math.PI) * r));
+    for (let i = 0; i < 16; i++) index.push(0, 1 + ((i + 1) % 16), 1 + i);
+    part("Face", "shine", pts.map((p) => ({ p: V.add(p, FACE), n: [0, 0, 1], w: solid(bone) })), index);
+  }
+  // A strip along a line on the face, for lashes and brows: rows of points across it.
+  const strip = (material, count, row) => {
+    const pts = [];
+    const index = [];
+    let across = 0;
+    for (let i = 0; i <= count; i++) {
+      const line = row(i / count);
+      across = line.length;
+      pts.push(...line);
+    }
+    for (let i = 0; i < count; i++) for (let j = 0; j < across - 1; j++) {
+      const [a, b, c, d] = [i * across + j, (i + 1) * across + j, (i + 1) * across + j + 1, i * across + j + 1];
+      index.push(...[a, b, c, a, c, d], ...[a, c, b, a, d, c]); // seen from both sides
+    }
+    facePart(material, pts, pts.map(() => [0, 0, 1]), index, { move: (p, m, i) => warp(p, m, 0.0007 + 0.0006 * (i % across)) });
   };
-  const shut = { shape: line(EYE.w * 1.12, 0.0042, -0.012, -0.004), lift: 0.0014 };
-  const smile = { shape: line(EYE.w * 1.12, 0.0046, 0.02, -0.014), lift: 0.0014 };
-  const hide = (bend, dy) => ({ shape: line(EYE.w * 0.8, 0, bend, dy), lift: 0.0011 }); // no height, just behind the closed lid
-  const inner = (shape, shift, extra = {}) => ({
-    blink: hide(-0.012, -0.004), [own]: hide(-0.012, -0.004), happy: hide(0.02, -0.014),
-    lookLeft: shape(shift, 0), lookRight: shape(-shift, 0), lookUp: shape(0, shift * 0.8), lookDown: shape(0, -shift * 0.8), ...extra,
+  const onLidAt = (ax, y, lift) => {
+    const r = EYE.r + 0.0030 + lift;
+    return [s * ax, y, EYE.z + Math.sqrt(Math.max(1e-6, r * r - (ax - EYE.x) ** 2 - (y - EYE.y) ** 2))];
+  };
+  // Upper lashes: a line on the edge of the lid that sweeps out at the outer corner
+  strip("lash", 22, (t) => {
+    const ax = EYE.x + EYE.w * lerp(-0.93, 1.0, t);
+    const [top] = lidEdges(ax);
+    const long = 0.0014 + 0.0046 * t ** 1.5;
+    const root = onLidAt(ax, top + 0.0003, 0.0002);
+    const up = onLidAt(ax, top + 0.0019 * (0.4 + 0.6 * Math.sin(Math.PI * clamp01(t * 0.9 + 0.1))), 0.0003);
+    const tip = [root[0] + s * long * t * 0.9, root[1] + long * 0.75, root[2] + long * 0.75];
+    return [up, root, tip];
   });
-  // dark rim (thicker on top = lashes), white, iris, lower glow, pupil, highlights
-  facePatch("dark", 0.0008, (r, a) => {
-    const top = Math.max(0, Math.sin(a));
-    return [s * EYE.x + Math.cos(a) * r * EYE.w * (1.1 + 0.12 * top), EYE.y + Math.sin(a) * r * EYE.h * (1.04 + 0.1 * top)];
-  }, {
-    blink: shut, [own]: shut, happy: smile,
-    surprised: { shape: oval(EYE.w * 1.16, EYE.h * 1.2, 0, 0.002) },
-    excited: { shape: oval(EYE.w * 1.16, EYE.h * 1.16, 0, 0.002) },
-    angry: { shape: (r, a) => [s * EYE.x + Math.cos(a) * r * EYE.w * 1.15, EYE.y - 0.004 + Math.sin(a) * r * EYE.h * (a < Math.PI ? 0.78 - 0.2 * -Math.cos(a) * s * -1 : 1)] },
-    relaxed: { shape: (r, a) => [s * EYE.x + Math.cos(a) * r * EYE.w * 1.15, EYE.y - 0.005 + Math.sin(a) * r * EYE.h * (a < Math.PI ? 0.62 : 0.95)] },
+  // Lower lashes: a thin line
+  strip("lash", 16, (t) => {
+    const ax = EYE.x + EYE.w * lerp(-0.2, 0.97, t);
+    const bottom = lidEdges(ax)[1];
+    return [onLidAt(ax, bottom - 0.0001, 0.0002), onLidAt(ax, bottom - 0.0001 - 0.0008 * Math.sin(Math.PI * t), 0.0003)];
   });
-  const lidded = (shape, k) => (r, a) => {
-    const [x, y] = shape(r, a);
-    return [x, Math.min(y, EYE.y - 0.007 + EYE.h * k)];
-  };
-  const layer = (material, lift, w, h, dx, dy, shift) => {
-    const at = (mx, my) => (r, a) => {
-      const [x, y] = oval(w, h, 0, dy)(r, a);
-      return [x + dx + mx, y + my];
-    };
-    const base = at(0, 0);
-    facePatch(material, lift, base, inner(at, shift, {
-      angry: lidded(base, 0.6), relaxed: lidded(base, 0.5),
-      ...(material === "white" ? { surprised: oval(EYE.w * 1.08, EYE.h * 1.12, 0, 0.002), excited: oval(EYE.w * 1.06, EYE.h * 1.06, 0, 0) } : {}),
-    }));
-  };
-  layer("white", 0.0014, EYE.w * 0.98, EYE.h * 0.95, 0, -0.002, 0);
-  layer("iris", 0.002, EYE.w * 0.8, EYE.h * 0.86, 0, -0.002, 0.007);
-  layer("irisGlow", 0.0025, EYE.w * 0.6, EYE.h * 0.42, 0, -0.016, 0.007);
-  layer("dark", 0.003, EYE.w * 0.4, EYE.h * 0.48, 0, 0.001, 0.007);
-  layer("shine", 0.0036, 0.0092, 0.0112, 0.009, 0.015, 0.006);
-  layer("shine", 0.0036, 0.0046, 0.0052, -0.011, -0.015, 0.006);
-
   // Brow
-  const brow = (dy, tilt, bend = 0.006) => (r, a) => {
-    const x = Math.cos(a) * r;
-    return [s * EYE.x + x * 0.022, EYE.y + 0.053 + dy + bend * (1 - x * x) + tilt * x * s + Math.sin(a) * r * 0.0028];
-  };
-  facePatch("hairDark", 0.002, brow(0, 0), {
-    angry: brow(-0.012, 0.011, 0.001), sad: brow(-0.001, -0.011, 0.002), surprised: brow(0.012, 0, 0.009), excited: brow(0.01, 0, 0.01),
-    happy: brow(0.004, 0, 0.009), embarrassed: brow(0, -0.008, 0.004), relaxed: brow(-0.002, -0.002),
-  }, 3, 16);
-  // Blush: a hint normally, strong when embarrassed or happy
-  const cheek = (k) => (r, a) => [s * 0.094 + Math.cos(a) * r * 0.018 * k, -0.066 + Math.sin(a) * r * 0.0105 * k];
-  facePatch("blush", 0.0012, cheek(0.8), { embarrassed: cheek(1.5), happy: cheek(1.15), excited: cheek(1.2) }, 3, 20);
+  strip("hairDark", 18, (t) => {
+    const ax = lerp(0.0125, 0.0515, t);
+    const y = 0.0262 + 0.0042 * Math.sin(Math.PI * Math.min(1, t * 0.8)) - 0.0065 * Math.max(0, t - 0.62);
+    const h = 0.0021 * Math.min(1, 0.55 + t * 3) * (1 - 0.88 * t ** 2.2);
+    return [-1, -0.4, 0.4, 1].map((k) => {
+      const q = [s * ax, y + k * h, skinZ(ax, y + k * h)];
+      const n = Solid.gradient(skull, q);
+      return q.map((c, i) => c + n[i] * (0.0007 - 0.0006 * k * k));
+    });
+  });
+  // Blush: under the skin until she needs it
+  {
+    const pts = [];
+    const index = [];
+    const RINGS = 4;
+    for (let r = 0; r <= RINGS; r++) for (let c = 0; c <= 20; c++) {
+      const a = (c / 10) * Math.PI;
+      const [px, py] = [0.0415 + Math.cos(a) * 0.0125 * (r / RINGS), -0.031 + Math.sin(a) * 0.0065 * (r / RINGS)];
+      pts.push([s * px, py, skinZ(px, py)]);
+      if (r && c) {
+        const id = (i, j) => i * 21 + j;
+        const tri = [id(r - 1, c - 1), id(r, c - 1), id(r, c), id(r - 1, c - 1), id(r, c), id(r - 1, c)];
+        index.push(...(s > 0 ? tri : tri.reverse()));
+      }
+    }
+    const normals = pts.map((p) => Solid.gradient(skull, p));
+    facePart("blush", pts, normals, index, { move: (p, m, i) => V.add(warp(p, m), V.mul(normals[i], m.blush ? 0.0009 : -0.004)) });
+  }
 }
-
-// Mouth: w = half width, up/down = how far the lips open, bend = smile (+) or frown (-)
-const mouth = (w, up, down, bend) => (r, a) => {
-  const x = Math.cos(a) * r;
-  const y = Math.sin(a) * r;
-  return [x * w, -0.102 + bend * (x * x - 0.5) + (y > 0 ? y * up : y * down) * (1 - 0.35 * x * x)];
-};
-const MOUTHS = {
-  aa: mouth(0.017, 0.008, 0.021, 0.002),
-  ih: mouth(0.019, 0.003, 0.008, 0.003),
-  ou: mouth(0.0075, 0.006, 0.008, 0),
-  ee: mouth(0.021, 0.004, 0.011, 0.003),
-  oh: mouth(0.0115, 0.009, 0.014, 0),
-  happy: mouth(0.022, 0.002, 0.022, 0.006),
-  excited: mouth(0.026, 0.002, 0.027, 0.007),
-  angry: mouth(0.013, 0.0016, 0.0016, -0.007),
-  sad: mouth(0.012, 0.0016, 0.0016, -0.008),
-  surprised: mouth(0.0095, 0.009, 0.012, 0),
-  embarrassed: mouth(0.0085, 0.0016, 0.0016, -0.003),
-  relaxed: mouth(0.016, 0.0016, 0.0018, 0.009),
-};
-facePatch("mouth", 0.0016, mouth(0.0135, 0.0016, 0.0016, 0.006), MOUTHS, 5, 32);
+// Teeth and tongue, behind the lips
+{
+  const row = (y0, y1, z, jawed) => {
+    const pts = [];
+    const index = [];
+    for (let i = 0; i <= 16; i++) {
+      const a = lerp(-1.15, 1.15, i / 16);
+      for (const y of [y0, y1]) pts.push([Math.sin(a) * 0.0185, y, z - 0.017 + Math.cos(a) * 0.017]);
+      if (i) index.push(2 * i - 2, 2 * i - 1, 2 * i + 1, 2 * i - 2, 2 * i + 1, 2 * i);
+    }
+    facePart("teeth", pts, pts.map((p) => V.norm([p[0], 0, 0.02])), index, {
+      move: ([x, y, zz], m) => [x, y - (jawed ? 0.0165 * (m.open || 0) : 0), zz - (jawed ? 0.004 * (m.open || 0) : 0)],
+    });
+  };
+  row(-0.0605, -0.0668, 0.0798, false);
+  row(-0.0688, -0.0745, 0.0785, true);
+  const t = Solid.mesh(fBall([0, -0.0745, 0.066], [0.013, 0.0035, 0.0115]), [[-0.016, -0.08, 0.052], [0.016, -0.069, 0.08]], 0.002);
+  facePart("tongue", t.points, t.normals, t.index, { move: ([x, y, z], m) => [x, y - 0.013 * (m.open || 0), z] });
+}
+headSpace = true;
+const HEAD = [0, 0.775, 0]; // the hair is drawn around this
+const HR = [0.168, 0.158, 0.155];
 
 // --- Hair ---
 // Cap: a slightly larger head that stops at the hairline.
@@ -314,7 +573,7 @@ const onHead = (ph, th, k) => V.add(HEAD, [Math.sin(th) * Math.sin(ph) * HR[0] *
 const taper = (w, root = 0.55) => (t) => w * Math.min(1, root + t * 2) * Math.sqrt(Math.max(0, 1 - t ** 2.6)) + 0.0004;
 // Bangs
 for (const [ph, len, w, lean] of [
-  [-0.98, 1.62, 0.03, -0.05], [-0.62, 1.42, 0.034, 0.04], [-0.27, 1.36, 0.033, 0.07], [0.07, 1.4, 0.033, 0.06],
+  [-0.98, 1.62, 0.03, -0.05], [-0.62, 1.42, 0.034, 0.04], [-0.27, 1.36, 0.033, 0.07], [0.07, 1.41, 0.033, 0.0],
   [0.38, 1.36, 0.033, -0.05], [0.7, 1.45, 0.034, -0.05], [1.02, 1.62, 0.03, 0.05],
 ]) {
   const pts = [0.25, 0.6, 0.95, 1.2, len].map((th, i) => onHead(ph + lean * i * 0.5, th, 1.1 + (i === 4 ? 0.02 : 0.03)));
@@ -323,7 +582,7 @@ for (const [ph, len, w, lean] of [
 const springs = [];
 function hairLock(name, pts, w, thick, out, bones, settings) {
   const names = chain(name, "h:head", bones.map((t) => curve(pts, t)));
-  tube("Body", "hair", pts, taper(w, 0.7), taper(thick, 0.7), out, along(names, bones[0]), 20, 12);
+  tube("Body", settings.streak ? "streak" : "hair", pts, taper(w, 0.7), taper(thick, 0.7), out, along(names, bones[0]), 20, 12);
   springs.push({ name, joints: names, ...settings });
 }
 for (const s of [1, -1]) {
@@ -337,7 +596,7 @@ for (const s of [1, -1]) {
   const z = -0.155 + Math.abs(x) * 0.42;
   const low = 0.24 + Math.abs(x) * 0.7;
   hairLock("HairBack" + i, [[x * 0.95, 0.84, z - 0.005], [x * 1.12, 0.72, z - 0.018], [x * 1.25, 0.52, z - 0.02], [x * 1.3, low, z - 0.022]],
-    0.047, 0.02, [x * 4, 0, -1], [0.15, 0.45, 0.72, 1], { stiffness: 0.9, drag: 0.4, gravity: 0.2 });
+    0.047, 0.02, [x * 4, 0, -1], [0.15, 0.45, 0.72, 1], { stiffness: 0.9, drag: 0.4, gravity: 0.2, streak: i === 1 || i === 3 });
 });
 
 // --- Cat ears ---
@@ -445,6 +704,8 @@ const body = (x, y, z) => {
   return blend(0.012 + 0.025 * h, torso, leg)(ax, y, z);
 };
 
+springs.push(...["left", "right"].map((side) => ({ name: "Bust", joints: [`Bust${side}`, `Bust${side}_1`], stiffness: 3.2, drag: 0.32, gravity: 0 })));
+
 // --- Skin weights: which bones move a point of the body ---
 const rise = (v, from, to) => {
   const t = clamp01((v - from) / (to - from));
@@ -496,15 +757,27 @@ function bodyWeight([x, y, z]) {
     if (toe) w[b("Toes")] = toe;
     hand_off(w, 1 - isLeg, y, ["h:hips", "h:spine"], [[0.93, 1.03]]);
   }
+  const move = (from, to, share) => {
+    if (!w[from] || share < 0.004) return;
+    w[to] = (w[to] || 0) + w[from] * share;
+    w[from] *= 1 - share;
+  };
+  move(b("UpperArm"), `ArmHold${side}`, 1 - rise(ax, 0.17, 0.34));
+  move(b("LowerArm"), `ForearmRoll${side}`, rise(ax, 0.46, 0.61));
+  if (y < 1) move(b("UpperLeg"), `ThighHold${side}`, rise(y, 0.6, 0.84));
+  else {
+    const soft = 0.8 * Math.exp(-(((ax - 0.058) / 0.045) ** 2 + ((y - 1.193) / 0.045) ** 2)) * rise(z, 0.03, 0.085);
+    for (const bone of ["h:chest", "h:spine"]) move(bone, `Bust${side}`, soft);
+  }
   return w;
 }
 /** The four strongest bones. */
 const four = (w) => Object.fromEntries(Object.entries(w).sort((a, b) => b[1] - a[1]).slice(0, 4));
 
 /** Add the surface of a field. Its weights come from the nearest skin, so clothes move with it. */
-function surface(name, material, field, box, step, { open = false } = {}) {
+function surface(name, material, field, box, step, { open = false, weigh = bodyWeight } = {}) {
   const m = Solid.mesh(field, box, step, open);
-  part(name, material, m.points.map((p, i) => ({ p, n: m.normals[i], w: four(bodyWeight(Solid.onSurface(body, p, 3))) })), m.index);
+  part(name, material, m.points.map((p, i) => ({ p, n: m.normals[i], w: four(weigh(Solid.onSurface(body, p, 3), p)) })), m.index);
 }
 const cut = (f, ...outside) => Object.assign((x, y, z) => {
   let d = f(x, y, z);
@@ -520,17 +793,17 @@ const beyond = (r) => (x) => r - Math.abs(x);
 const without = (c, r) => (x, y, z) => -ball(c, r)(x, y, z);
 const mirrored = ([[x0, y0, z0], [x1, y1, z1]]) => [[-x1, y0, z0], [-x0, y1, z1]];
 
-surface("Body", "skin", cut(body, within(0.62), above(0.11)), [[-0.63, 0.1, -0.15], [0.63, 1.51, 0.15]], 0.0098, { open: true });
+surface("Body", "skin", cut(body, within(0.62), above(0.11)), [[-0.63, 0.1, -0.15], [0.63, 1.51, 0.15]], 0.0132, { open: true });
 for (const box of [[[0.6, 1.27, -0.06], [0.82, 1.35, 0.1]], [[0.02, -0.01, -0.085], [0.14, 0.13, 0.17]]]) {
   const isHand = box[0][1] > 1;
-  for (const b of [box, mirrored(box)]) surface("Body", "skin", isHand ? cut(body, beyond(0.614)) : cut(body, below(0.116)), b, 0.0042, { open: true });
+  for (const b of [box, mirrored(box)]) surface("Body", "skin", isHand ? cut(body, beyond(0.614)) : cut(body, below(0.116)), b, isHand ? 0.005 : 0.006, { open: true });
 }
 
 // Base layer: a cropped top and shorts. Part of the body, so it never comes off.
 const ARMHOLE = [0.175, 1.32, -0.005];
 surface("Body", "base", cut(grown(0.0028), above(1.09), within(0.16), without([0, 1.4, 0.02], [0.092, 0.115, 0.16]), twin(without(ARMHOLE, [0.062, 0.075, 0.12]))),
-  [[-0.17, 1.07, -0.13], [0.17, 1.4, 0.15]], 0.009, { open: true });
-surface("Body", "base", cut(grown(0.0028), above(0.735), below(0.975)), [[-0.2, 0.71, -0.16], [0.2, 0.99, 0.13]], 0.009, { open: true });
+  [[-0.17, 1.07, -0.13], [0.17, 1.4, 0.15]], 0.0125, { open: true });
+surface("Body", "base", cut(grown(0.0028), above(0.735), below(0.975)), [[-0.2, 0.71, -0.16], [0.2, 0.99, 0.13]], 0.0125, { open: true });
 
 // --- Clothes: every piece is its own mesh over the body ---
 const CLOTHES = {
@@ -539,7 +812,55 @@ const CLOTHES = {
   "T-shirt": { covers: ["top"], on: false },
   Leggings: { covers: ["bottom"], on: false },
   Socks: { covers: ["calves"], on: true },
-  Shoes: { covers: ["feet"], on: true },
+  Boots: { covers: ["feet"], on: true },
+  "Lace collar": { covers: ["throat"], on: true },
+  Choker: { covers: ["throat"], on: false },
+  Earring: { covers: ["ear"], on: true },
+};
+/** The four strongest of w, shared with a ring of hanging bones around an edge. */
+const hung = (w, k, chains, turn) => {
+  if (k < 0.01) return w;
+  const n = chains.length;
+  const c = (((turn / (Math.PI * 2)) * n) % n + n) % n;
+  const [i, f] = [Math.floor(c) % n, c - Math.floor(c)];
+  const out = Object.fromEntries(Object.entries(w).sort((p, q) => q[1] - p[1]).slice(0, 2).map(([b, v]) => [b, v * (1 - k)]));
+  for (const [names, share] of [[chains[i], 1 - f], [chains[(i + 1) % n], f]]) if (share > 0.01) out[names[0]] = (out[names[0]] || 0) + share * k;
+  return out;
+};
+/** Distance from c, in direction d, to the surface of f. */
+const reach = (f, c, d) => {
+  let [lo, hi] = [0, 0.4];
+  for (let r = 0; r <= hi; r += 0.004) if (f(...V.add(c, V.mul(d, r))) > 0) { hi = r; break; } else lo = r;
+  for (let i = 0; i < 12; i++) {
+    const m = (lo + hi) / 2;
+    f(...V.add(c, V.mul(d, m))) > 0 ? (hi = m) : (lo = m);
+  }
+  return hi;
+};
+/** A strip of lace: at(u, v) -> { p, w }; u goes along it (`repeats` patterns), v from its seam to its scallops. */
+const lace = (mesh, cols, repeats, at, rows = 3) => {
+  const from = parts.length;
+  grid(mesh, "lace", rows, cols, (v, u) => at(u, v));
+  parts[from].verts.forEach((q, i) => (q.uv = [((i % (cols + 1)) / cols) * repeats, Math.floor(i / (cols + 1)) / rows]));
+};
+// Edges that hang loose: the sleeves and the hem of the T-shirt
+const sleeveChains = {};
+for (const s of [1, -1]) {
+  sleeveChains[s] = [0, 1, 2, 3].map((i) => {
+    const a = (i / 4) * Math.PI * 2;
+    return chain(`Sleeve${s > 0 ? "L" : "R"}${i}`, `h:${s > 0 ? "left" : "right"}UpperArm`, [0.215, 0.3].map((x) => [x * s, ARM_Y + Math.cos(a) * 0.05, -0.007 + Math.sin(a) * 0.05]));
+  });
+  for (const joints of sleeveChains[s]) springs.push({ name: "Sleeve", joints, stiffness: 1.6, drag: 0.4, gravity: 0.12, radius: 0.004 });
+}
+const onSleeve = ([x, y, z], w, k = 1) => hung(w, k * 0.85 * rise(Math.abs(x), 0.21, 0.285), sleeveChains[x > 0 ? 1 : -1], Math.atan2(z + 0.007, y - ARM_Y));
+const hemChains = Array.from({ length: 8 }, (_, i) => {
+  const a = (i / 8) * Math.PI * 2;
+  return chain(`Hem${i}`, "h:hips", [1.045, 0.945].map((y) => [Math.sin(a) * 0.15, y, -0.005 + Math.cos(a) * 0.11]));
+});
+for (const joints of hemChains) springs.push({ name: "Hem", joints, stiffness: 1.3, drag: 0.4, gravity: 0.1, radius: 0.004 });
+const shirtWeight = (skin, p) => {
+  const w = onSleeve(p, bodyWeight(skin));
+  return Math.abs(p[0]) > 0.19 ? w : hung(w, 0.85 * rise(-p[1], -1.05, -0.965), hemChains, Math.atan2(p[0], p[2] + 0.005));
 };
 const loose = (k, by) => { // cloth bridges hollows instead of following them
   const soft = blend(k, torso, neck, twin(arm));
@@ -548,39 +869,134 @@ const loose = (k, by) => { // cloth bridges hollows instead of following them
 const neckline = (w, d) => without([0, 1.4, 0.03], [w, d, 0.2]);
 
 // T-shirt
-surface("T-shirt", "shirt", cut(loose(0.07, 0.011), above(0.955), within(0.3), neckline(0.082, 0.085)), [[-0.32, 0.93, -0.15], [0.32, 1.42, 0.16]], 0.0095);
+const shirtForm = (() => {
+  const f = loose(0.07, 0.011);
+  return (x, y, z) => f(x, y, z) - 0.009 * rise(Math.abs(x), 0.19, 0.3) - 0.008 * rise(-y, -1.08, -0.955) * (Math.abs(x) < 0.2 ? 1 : 0);
+})();
+surface("T-shirt", "shirt", cut(shirtForm, above(0.955), within(0.3), neckline(0.082, 0.085)), [[-0.32, 0.93, -0.16], [0.32, 1.42, 0.17]], 0.0095, { weigh: shirtWeight });
+lace("T-shirt", 96, 22, (u, v) => {
+  const a = u * Math.PI * 2;
+  const d = [Math.sin(a), 0, Math.cos(a)];
+  const c = [0, 0.962, -0.005];
+  const p = V.add(c, V.mul(d, reach(shirtForm, c, d) - 0.0015 + 0.006 * v));
+  p[1] -= 0.045 * v;
+  return { p, w: four(hung({ "h:hips": 1 }, 0.85, hemChains, a)) };
+});
 // Leggings
 surface("Leggings", "leggings", cut(grown(0.0078), above(0.13), below(1.0)), [[-0.2, 0.11, -0.16], [0.2, 1.02, 0.14]], 0.0105);
-// Socks with a coloured edge
-for (const [lo, hi, by, material] of [[-1, 0.405, 0.0042, "cloth"], [0.39, 0.415, 0.0062, "ribbon"]]) {
-  const box = [[0.01, Math.max(lo, 0) - 0.012, -0.09], [0.15, hi + 0.012, 0.17]];
-  for (const b of [box, mirrored(box)]) surface("Socks", material, cut(grown(by), above(lo), below(hi)), b, 0.0095);
+// Stockings with a lace edge
+for (const s of [1, -1]) {
+  const top = 0.6;
+  const box = [[0.004, -0.012, -0.1], [0.17, top + 0.012, 0.17]];
+  surface("Socks", "sock", cut(grown(0.0042), (x) => 0.003 - x * s, below(top)), s > 0 ? box : mirrored(box), 0.0125);
+  lace("Socks", 60, 11, (u, v) => {
+    const a = u * Math.PI * 2 * s;
+    const c = [0.084, top - 0.012 + 0.04 * v, 0.004];
+    const d = [Math.sin(a), 0, Math.cos(a)];
+    const p = V.add(c, V.mul(d, reach(leg, c, d) + 0.0052));
+    return { p: [Math.max(0.003, p[0]) * s, p[1], p[2]], w: four(bodyWeight([p[0] * s, p[1], p[2]])) };
+  });
 }
-// Shoes: a rounder foot, on a sole
+// Lace-up boots: a rounder foot, on a sole
 const shoeShape = blend(0.03, footTop, limb([0.077, 0.03, -0.02], [0.082, 0.027, 0.126], 0.034, 0.0315, 1.22));
+const bootLeg = (s) => {
+  const f = (x, y, z) => blend(0.02, leg, shoeShape)(Math.abs(x), y, z) - 0.0085;
+  const box = [[0.01, 0.055, -0.1], [0.15, 0.29, 0.1]];
+  surface("Boots", "shoe", cut(f, (x) => 0.003 - x * s, above(0.066), below(0.27)), s > 0 ? box : mirrored(box), 0.0105);
+  const top = [[0.01, 0.255, -0.1], [0.15, 0.295, 0.1]];
+  surface("Boots", "ribbon", cut((x, y, z) => f(x, y, z) - 0.0016, (x) => 0.003 - x * s, above(0.264), below(0.277)), s > 0 ? top : mirrored(top), 0.0085);
+  const at = (x, y) => {
+    const p = Solid.onSurface(f, [x * s, y, 0.12 - 0.2 * clamp01((y - 0.06) / 0.3)], 8);
+    return V.add(p, V.mul(Solid.gradient(f, p), 0.001));
+  };
+  for (let i = 0; i < 7; i++) for (const k of [1, -1]) {
+    const y = 0.078 + i * 0.026;
+    const pts = [0, 0.25, 0.5, 0.75, 1].map((t) => at(0.0765 + lerp(-0.013, 0.013, t) * k, y + 0.022 * t));
+    tube("Boots", "ribbon", pts, () => 0.0016, () => 0.0014, [0, 0, 1], (t) => four(bodyWeight(Solid.onSurface(body, curve(pts, t), 3))), 6, 6);
+    ellipsoid("Boots", "silver", pts[0], [0.003, 0.003, 0.003], `h:${s > 0 ? "left" : "right"}LowerLeg`, 5, 7);
+    parts[parts.length - 1].verts.forEach((v) => (v.w = four(bodyWeight(Solid.onSurface(body, v.p, 3)))));
+  }
+};
 for (const s of [1, -1]) {
   const shoe = (x, y, z) => (x * s > 0 ? shoeShape(Math.abs(x), y, z) : 1) - 0.0075;
   const box = [[0.01, -0.02, -0.1], [0.16, 0.12, 0.18]];
   const b = s > 0 ? box : mirrored(box);
-  surface("Shoes", "shoe", cut(shoe, above(0.004), below(0.082), without([0.077, 0.1, 0.035], [0.034, 0.04, 0.045])), b, 0.0075);
-  surface("Shoes", "cloth", cut((x, y, z) => shoe(x, 0.026, z) - 0.003, above(-0.007), below(0.007)), b, 0.0075);
+  surface("Boots", "shoe", cut(shoe, above(0.004), below(0.082), above(0.004)), b, 0.0105);
+  bootLeg(s);
+  surface("Boots", "sole", cut((x, y, z) => shoe(x, 0.026, z) - 0.003, above(-0.007), below(0.007)), b, 0.0105);
 }
 
 // Dress: fitted top, puff sleeves, sash, and a skirt that hangs on its own bones
-surface("Dress", "dress", cut(loose(0.05, 0.008), above(1.0), within(0.165), neckline(0.088, 0.09)), [[-0.18, 0.98, -0.14], [0.18, 1.4, 0.16]], 0.0095);
-surface("Dress", "ribbon", cut(grown(0.0125), above(1.01), below(1.062)), [[-0.16, 0.99, -0.13], [0.16, 1.08, 0.13]], 0.009);
+surface("Dress", "dress", cut(loose(0.05, 0.008), above(1.0), within(0.165), neckline(0.088, 0.09)), [[-0.18, 0.98, -0.14], [0.18, 1.4, 0.16]], 0.0115);
+surface("Dress", "ribbon", cut(grown(0.0125), above(1.01), below(1.062)), [[-0.16, 0.99, -0.13], [0.16, 1.08, 0.13]], 0.0115);
 for (const s of [1, -1]) {
   const box = [[0.12, 1.23, -0.09], [0.29, 1.4, 0.08]];
   const b = s > 0 ? box : mirrored(box);
   const at = (f) => (x, y, z) => f(x * s, y, z);
-  surface("Dress", "cloth", at(cut(ball([0.202, 1.316, -0.008], [0.07, 0.063, 0.062]), (x) => x - 0.25)), b, 0.009);
-  surface("Dress", "dress", at(cut(grown(0.0095), (x) => 0.24 - x, (x) => x - 0.262)), b, 0.0085);
+  surface("Dress", "dress", at(cut(ball([0.202, 1.316, -0.008], [0.07, 0.063, 0.062]), (x) => x - 0.25)), b, 0.0115);
+  // Long, fitted sleeves with a fall of lace over the hands
+  const low = [[0.235, 1.25, -0.07], [0.63, 1.38, 0.06]];
+  surface("Dress", "dress", at(cut(grown(0.0062, arm), (x) => 0.243 - x, (x) => x - 0.606)), s > 0 ? low : mirrored(low), 0.0125);
+  for (const [x0, x1] of [[0.245, 0.257], [0.594, 0.608]]) {
+    const band = [[x0 - 0.012, 1.25, -0.07], [x1 + 0.012, 1.38, 0.06]];
+    surface("Dress", "ribbon", at(cut(grown(0.0085, arm), (x) => x0 - x, (x) => x - x1)), s > 0 ? band : mirrored(band), 0.008);
+  }
+  const wrist = [0.608, ARM_Y, 0];
+  // The cuff goes halfway along when she bends her wrist
+  const hold = `CuffHold${s > 0 ? "L" : "R"}`;
+  BONES[hold] = [`h:${s > 0 ? "left" : "right"}LowerArm`, 0.635 * s, ARM_Y, 0];
+  FOLLOW[hold] = { source: `h:${s > 0 ? "left" : "right"}Hand`, weight: 0.75 };
+  const cuffs = [0, 1, 2, 3].map((i) => {
+    const a = (i / 4) * Math.PI * 2;
+    return chain(`Cuff${s > 0 ? "L" : "R"}${i}`, hold, [0.604, 0.668].map((x) => [x * s, ARM_Y + Math.cos(a) * 0.036, Math.sin(a) * 0.04]));
+  });
+  for (const joints of cuffs) springs.push({ name: "Cuff", joints, stiffness: 0.9, drag: 0.35, gravity: 0.2, radius: 0.004 });
+  lace("Dress", 56, 7, (u, v) => {
+    const a = u * Math.PI * 2 * s;
+    const d = [0, Math.cos(a), -Math.sin(a)];
+    const from = reach(arm, wrist, d) + 0.0085;
+    const p = V.add([wrist[0] - 0.004 + 0.062 * v, wrist[1], wrist[2]], V.mul(d, from + 0.017 * v + 0.003 * v * Math.cos(a * 7)));
+    p[0] *= s;
+    return { p, w: four(hung(bodyWeight([0.6 * s, ARM_Y, 0]), 0.95 * rise(v, 0, 0.6), cuffs, Math.atan2(p[2], p[1] - ARM_Y))) };
+  }, 4);
+}
+// Lace along the neckline, on her skin
+const dressTop = loose(0.05, 0.008);
+for (const front of [1, -1]) lace("Dress", 40, 8, (u, v) => {
+  const a = lerp(-1.02, 1.02, u) * front;
+  const k = lerp(1.05, 0.74, v);
+  const p = Solid.onSurface(v < 0.2 ? dressTop : body, [Math.sin(a) * 0.088 * k, 1.4 - Math.cos(a) * 0.09 * k, front * 0.09], 8);
+  const n = Solid.gradient(body, p);
+  return { p: V.add(p, V.mul(n, v < 0.2 ? 0.0012 : 0.0035)), w: four(bodyWeight(p)) };
+});
+// Laced panel at the front
+surface("Dress", "wine", cut((x, y, z) => dressTop(x, y, z) - 0.0016, (x, y) => Math.abs(x) - lerp(0.02, 0.034, clamp01((y - 1.06) / 0.2)), above(1.055), below(1.262), (x, y, z) => 0.02 - z), [[-0.045, 1.04, 0.01], [0.045, 1.28, 0.15]], 0.0085);
+for (const s of [1, -1]) for (const [x0, x1] of [[0.048, 0.062], [0.075, 0.1]]) {
+  const pts = [1.063, 1.09, 1.12, 1.15, 1.18, 1.21, 1.235].map((y, i) => {
+    const p = Solid.onSurface(dressTop, [lerp(x0, x1, i / 6) * s, y, 0.09], 8);
+    return V.add(p, V.mul(Solid.gradient(dressTop, p), 0.0006));
+  });
+  tube("Dress", "wine", pts, () => 0.0017, () => 0.0014, [0, 0, 1], (t) => four(bodyWeight(Solid.onSurface(body, curve(pts, t), 3))), 18, 6);
 }
 {
-  const LEVELS = [0.85, 0.775, 0.7, 0.625, 0.555]; // skirt bones, top to hem
+  const at = (x, y) => {
+    const p = Solid.onSurface(dressTop, [x, y, 0.1], 6);
+    return V.add(p, V.mul(Solid.gradient(dressTop, p), 0.0032));
+  };
+  const half = (y) => lerp(0.02, 0.034, clamp01((y - 1.06) / 0.2));
+  for (let i = 0; i < 6; i++) for (const s of [1, -1]) {
+    const [y0, y1] = [1.078 + i * 0.029, 1.107 + i * 0.029];
+    const pts = [0, 0.25, 0.5, 0.75, 1].map((t) => at(lerp(-half(y0), half(y1), t) * s, lerp(y0, y1, t)));
+    tube("Dress", "cord", pts, () => 0.0016, () => 0.0014, [0, 0, 1], (t) => four(bodyWeight(Solid.onSurface(body, curve(pts, t), 3))), 8, 6);
+    ellipsoid("Dress", "silver", pts[0], [0.0032, 0.0032, 0.0022], "h:chest", 6, 8);
+    parts[parts.length - 1].verts.forEach((v) => (v.w = four(bodyWeight(Solid.onSurface(body, v.p, 3)))));
+  }
+}
+{
+  const LEVELS = [0.85, 0.765, 0.67, 0.57, 0.47, 0.365]; // skirt bones, top to hem
   const COUNT = 16;
   // Half width, half depth and z of the skirt at each height
-  const SHAPE = [[1.045, 0.114, 0.081, 0.003], [1.0, 0.134, 0.101, -0.003], [0.94, 0.174, 0.142, -0.014], [0.86, 0.2, 0.17, -0.018], [0.74, 0.224, 0.185, -0.005], [0.555, 0.262, 0.228, 0]];
+  const SHAPE = [[1.045, 0.114, 0.081, 0.003], [1.0, 0.134, 0.101, -0.003], [0.94, 0.174, 0.142, -0.014], [0.86, 0.2, 0.17, -0.018], [0.74, 0.224, 0.185, -0.005], [0.555, 0.262, 0.228, 0], [0.34, 0.305, 0.27, 0]];
   const at = (y) => {
     let i = 0;
     while (i < SHAPE.length - 2 && y < SHAPE[i + 1][0]) i++;
@@ -590,7 +1006,9 @@ for (const s of [1, -1]) {
   const point = (y, a, grow = 0) => {
     const [rx, rz, z] = at(y);
     const pleat = 1 + 0.035 * clamp01((1.0 - y) / 0.3) * Math.cos(a * 24);
-    return [Math.sin(a) * (rx * pleat + grow), y, z + Math.cos(a) * (rz * pleat + grow)];
+    // Bustle: fuller at the back, below the waist
+    const back = 0.055 * Math.max(0, -Math.cos(a)) ** 1.5 * rise(-y, -1.03, -0.93) * (1 - 0.75 * rise(-y, -0.86, -0.6));
+    return [Math.sin(a) * (rx * pleat + grow), y, z + Math.cos(a) * (rz * pleat + grow) - back];
   };
   const chains = Array.from({ length: COUNT }, (_, i) => {
     const a = (i / COUNT) * Math.PI * 2;
@@ -632,26 +1050,138 @@ for (const s of [1, -1]) {
     return four(w);
   };
   // Outside, over the hem and back up inside, so it looks right from below too.
-  const skirt = (material, y0, y1, grow, rows) => grid("Dress", material, rows * 2, 144, (u, v) => {
+  const skirt = (material, y0, y1, grow, rows) => grid("Dress", material, rows * 2, 120, (u, v) => {
     const inside = u > 0.5;
     const y = lerp(y0, y1, inside ? 2 - 2 * u : 2 * u);
     const a = v * Math.PI * 2;
-    return { p: point(y, a, inside ? -0.001 - grow : 0.001 + grow), w: weight(y, a) };
+    return { p: point(y, a, grow + (inside ? -0.0012 : 0.0012)), w: weight(y, a) };
   }, { wrap: true });
-  skirt("dress", 1.045, 0.57, 0, 18);
-  skirt("cloth", 0.585, 0.555, 0.0015, 2);
+  const fall = (y0, y1, grow, flare) => lace("Dress", 160, 34, (u, v) => {
+    const y = lerp(y0, y1, v);
+    const a = u * Math.PI * 2;
+    return { p: point(y, a, grow + flare * v), w: weight(y, a) };
+  }, 5);
+  // Three layers, each with black lace: overskirt, wine red under it, ruffle
+  skirt("dress", 1.045, 0.665, 0, 9);
+  skirt("ribbon", 0.683, 0.673, 0.003, 1);
+  fall(0.676, 0.595, 0.004, 0.008);
+  skirt("wine", 0.69, 0.485, -0.004, 5);
+  skirt("ribbon", 0.503, 0.493, 0.002, 1);
+  skirt("dress", 0.505, 0.385, -0.002, 4);
+  fall(0.4, 0.335, 0.001, 0.006);
+  // A large bow on the bustle
+  const y = 0.965;
+  const mid = point(y, Math.PI, 0.008);
+  for (const s of [1, -1]) {
+    const L = s > 0 ? "L" : "R";
+    const loop = [[0, 0, 0], [0.045 * s, 0.018, -0.022], [0.092 * s, 0.002, -0.004]].map((p) => V.add(mid, p));
+    const names = chain("BustleLoop" + L, "h:hips", [loop[0], loop[2]]);
+    springs.push({ name: "BustleLoop", joints: names, stiffness: 1.6, drag: 0.35, gravity: 0.05, radius: 0.006 });
+    tube("Dress", "ribbon", loop, (t) => 0.01 + 0.026 * Math.sin(Math.min(1, t * 1.15) * Math.PI * 0.75), (t) => 0.012 * Math.sqrt(1.02 - t * t), [0, 0, -1], () => solid(names[0]), 10, 14);
+    const tail = [0.965, 0.9, 0.82, 0.73].map((h, i) => V.add(point(h, Math.PI + 0.05 * i * s, 0.012), [0.02 * s, 0, 0]));
+    tube("Dress", "ribbon", tail, (t) => 0.01 + 0.013 * t, () => 0.0028, [0, 0, -1], (t) => weight(lerp(0.965, 0.73, t), Math.PI + 0.1 * s), 14, 10);
+  }
+  ellipsoid("Dress", "ribbon", V.add(mid, [0, 0, -0.008]), [0.017, 0.02, 0.014], "h:hips", 10, 14);
 }
 
-// Bow with a bell, on the neckline
+// Bow with a silver cross, on the neckline; its loops and tails hang loose
 {
   const y = 1.298;
-  const front = Solid.onSurface(loose(0.05, 0.008), [0, y, 0.1])[2] + 0.004;
-  const at = (list) => list.map(([a, b, c]) => [a * 1.25, y + b * 1.25, front + c]);
+  const front = Solid.onSurface(dressTop, [0, y, 0.1])[2] + 0.004;
+  const at = ([a, b, c]) => [a * 1.25, y + b * 1.25, front + c];
   for (const s of [1, -1]) {
-    tube("Bow", "ribbon", at([[0.004 * s, 0, 0.004], [0.026 * s, 0.008, 0.008], [0.05 * s, 0.002, 0.002]]), (t) => (0.006 + 0.013 * Math.sin(Math.min(1, t * 1.15) * Math.PI * 0.75)) * 1.25, (t) => 0.007 * Math.sqrt(1.02 - t * t), [0, 0, 1], () => solid("h:chest"), 8, 12);
-    tube("Bow", "ribbon", at([[0.002 * s, -0.003, 0.004], [0.014 * s, -0.028, 0.012], [0.02 * s, -0.052, 0.022]]), (t) => 0.005 + 0.007 * t, () => 0.0035, [0, 0, 1], () => solid("h:chest"), 6, 10);
+    const L = s > 0 ? "L" : "R";
+    const loop = [[0.004 * s, 0, 0.004], [0.026 * s, 0.008, 0.008], [0.05 * s, 0.002, 0.002]].map(at);
+    const loopBones = chain("BowLoop" + L, "h:chest", [loop[0], loop[2]]);
+    springs.push({ name: "BowLoop", joints: loopBones, stiffness: 1.8, drag: 0.35, gravity: 0.05, radius: 0.006 });
+    tube("Bow", "ribbon", loop, (t) => (0.006 + 0.013 * Math.sin(Math.min(1, t * 1.15) * Math.PI * 0.75)) * 1.25, (t) => 0.007 * Math.sqrt(1.02 - t * t), [0, 0, 1], () => solid(loopBones[0]), 8, 12);
+    const tail = [[0.002 * s, -0.003, 0.004], [0.014 * s, -0.034, 0.012], [0.02 * s, -0.07, 0.02]].map(at);
+    const tailBones = chain("BowTail" + L, "h:chest", tail);
+    springs.push({ name: "BowTail", joints: tailBones, stiffness: 0.5, drag: 0.35, gravity: 0.25, radius: 0.006 });
+    tube("Bow", "ribbon", tail, (t) => 0.005 + 0.007 * t, () => 0.0028, [0, 0, 1], along(tailBones.slice(0, 2), 0), 8, 10);
   }
-  ellipsoid("Bow", "bell", [0, y, front + 0.009], [0.013, 0.013, 0.011], "h:chest", 10, 14);
+  ellipsoid("Bow", "ribbon", [0, y, front + 0.007], [0.011, 0.013, 0.009], "h:chest", 10, 14);
+}
+/** A small silver cross that hangs from `top`; its bones swing. */
+const crossAt = (mesh, name, parent, top, size, drop) => {
+  const names = chain(name, parent, [top, V.sub(top, [0, drop, 0]), V.sub(top, [0, drop + size, 0])]);
+  springs.push({ name, joints: names, stiffness: 0.12, drag: 0.22, gravity: 0.5, radius: 0.004 });
+  const w = () => solid(names[1]);
+  const [x, y, z] = V.sub(top, [0, drop, 0]);
+  if (drop > 0.004) tube(mesh, "silver", [top, [x, y, z]], () => 0.0009, () => 0.0009, [0, 0, 1], () => solid(names[0]), 4, 6);
+  const bar = (a, b, t) => tube(mesh, "silver", [a, V.mul(V.add(a, b), 0.5), b], (u) => t * (0.75 + 0.6 * Math.abs(u - 0.5) * 2) * (u < 0.02 || u > 0.98 ? 0.5 : 1), (u) => t * 0.6, [0, 0, 1], w, 8, 8);
+  bar([x, y, z], [x, y - size, z], size * 0.085);
+  bar([x - size * 0.31, y - size * 0.32, z], [x + size * 0.31, y - size * 0.32, z], size * 0.085);
+  ellipsoid(mesh, "wine", [x, y - size * 0.32, z + size * 0.06], [size * 0.1, size * 0.1, size * 0.07], names[1], 8, 10);
+};
+// Choker: a velvet band with lace below it and a cross
+{
+  const c = (y) => [0, y, -0.009];
+  const around = (y, a, by) => {
+    const d = [Math.sin(a), 0, Math.cos(a)];
+    return V.add(c(y), V.mul(d, reach(neck, c(y), d) + by));
+  };
+  const w = (p) => four(bodyWeight(Solid.onSurface(body, p, 3)));
+  const [lo, hi] = [1.402, 1.415];
+  const PROFILE = [[lo, 0.001], [lo, 0.0036], [hi, 0.0036], [hi, 0.001]];
+  grid("Choker", "sock", 3, 60, (u, v) => {
+    const [y, by] = PROFILE[Math.round(u * 3)];
+    const p = around(y, -v * Math.PI * 2, by);
+    return { p, w: w(p) };
+  }, { wrap: true });
+  lace("Choker", 60, 11, (u, v) => {
+    const p = around(lo + 0.003 - 0.024 * v, -u * Math.PI * 2, 0.0032 + 0.001 * v);
+    return { p, w: w(p) };
+  });
+  crossAt("Choker", "Pendant", "h:neck", V.add(around(lo, 0, 0.0065), [0, 0.003, 0]), 0.026, 0.006);
+}
+// High lace collar: lace up her neck and down to her shoulders, a ribbon, and a cameo
+{
+  const w = (p) => four(bodyWeight(Solid.onSurface(body, p, 3)));
+  const seam = 1.386;
+  const around = (y, a, by) => {
+    const c = [0, y, -0.011];
+    const d = [Math.sin(a), 0, Math.cos(a)];
+    return V.add(c, V.mul(d, reach(body, c, d) + by));
+  };
+  lace("Lace collar", 72, 13, (u, v) => {
+    const p = around(seam - 0.003 + 0.049 * v, -u * Math.PI * 2, 0.003 + 0.0035 * v);
+    return { p, w: w(p) };
+  });
+  lace("Lace collar", 96, 18, (u, v) => {
+    const a = -u * Math.PI * 2;
+    const start = around(seam, a, 0.0036);
+    const out = Solid.onSurface(body, V.add(start, [Math.sin(a) * 0.05 * v, -0.058 * v * (1 - 0.3 * Math.abs(Math.sin(a))), Math.cos(a) * 0.03 * v]), 5);
+    const p = v < 0.01 ? start : V.add(out, V.mul(Solid.gradient(body, out), lerp(0.0036, 0.0055, v)));
+    return { p, w: w(p) };
+  }, 6);
+  const PROFILE = [[-0.005, 0.0015], [-0.005, 0.0055], [0.005, 0.0055], [0.005, 0.0015]];
+  grid("Lace collar", "ribbon", 3, 60, (u, v) => {
+    const [dy, by] = PROFILE[Math.round(u * 3)];
+    const p = around(seam + dy, -v * Math.PI * 2, by);
+    return { p, w: w(p) };
+  }, { wrap: true });
+  // The cameo: an ivory profile on plum, in a silver frame
+  const top = V.add(around(seam, 0, 0.0085), [0, -0.002, 0]);
+  const names = chain("Cameo", "h:neck", [top, V.sub(top, [0, 0.036, -0.004])]);
+  springs.push({ name: "Cameo", joints: names, stiffness: 0.25, drag: 0.25, gravity: 0.4, radius: 0.004 });
+  const [x, y, z] = V.sub(top, [0, 0.0165, -0.003]);
+  const oval = (material, rx, ry, rz, dx = 0, dy = 0, dz = 0) => ellipsoid("Lace collar", material, [x + dx, y + dy, z + dz], [rx, ry, rz], names[0], 12, 18);
+  oval("silver", 0.0125, 0.016, 0.0035);
+  oval("streak", 0.0102, 0.0136, 0.0036, 0, 0, 0.0012);
+  oval("ivory", 0.0036, 0.0045, 0.002, 0.0002, 0.0028, 0.0042); // face
+  oval("ivory", 0.0042, 0.0042, 0.002, 0.002, 0.0048, 0.0038); // hair
+  oval("ivory", 0.0018, 0.0018, 0.0016, 0.0056, 0.0042, 0.0036); // knot
+  oval("ivory", 0.0012, 0.0009, 0.001, -0.0036, 0.0022, 0.0043); // nose
+  oval("ivory", 0.0016, 0.004, 0.0016, 0.0014, -0.003, 0.004); // neck
+  oval("ivory", 0.0062, 0.003, 0.0018, 0.0006, -0.0072, 0.0034); // shoulders
+}
+// A ring with a small cross in her left cat ear
+{
+  const at = toHead([0.146, 0.942, 0.012]);
+  const ring = Array.from({ length: 13 }, (_, i) => V.add(at, [Math.sin((i / 6) * Math.PI) * 0.0055 + 0.003, Math.cos((i / 6) * Math.PI) * 0.0055, 0]));
+  tube("Earring", "silver", ring, () => 0.001, () => 0.001, [0, 0, 1], () => solid("EarL_0"), 24, 6);
+  crossAt("Earring", "EarDrop", "EarL_0", V.add(at, [0.003, -0.0055, 0.0015]), 0.02, 0.012);
 }
 
 // --- Tail ---
@@ -663,55 +1193,90 @@ for (const s of [1, -1]) {
   const part1 = (from, to, mat, grow) => tube("Body", mat, Array.from({ length: 9 }, (_, i) => curve(pts, lerp(from, to, i / 8))),
     (t) => r(lerp(from, to, t)) * grow, (t) => r(lerp(from, to, t)) * grow, [1, 0, 0], (t) => w(lerp(from, to, t)), 20, 14);
   part1(0, 0.82, "hair", 1);
-  part1(0.78, 1, "cloth", 1.03);
+  part1(0.78, 1, "tip", 1.03);
   springs.push({ name: "Tail", joints: names, stiffness: 1.2, drag: 0.35, gravity: 0 });
 }
 
 // --- Materials (linear colours are derived from these sRGB ones) ---
-const MATERIALS = {
-  skin: { c: "#ffe6d8", shade: "#eda78f", outline: "#a8604f", soft: true },
-  hair: { c: "#f7b6cf", shade: "#d67fa8", outline: "#7a3558", rim: 0.25 },
-  hairDark: { c: "#b8648a", flat: true },
-  earInner: { c: "#ffe3ec", shade: "#f3b4c6" },
-  base: { c: "#9aa0b8", shade: "#5a607c", outline: "#3d4260", soft: true },
-  shirt: { c: "#fbfbff", shade: "#c5cbe6", outline: "#6b6f99" },
-  leggings: { c: "#4a4660", shade: "#312e44", outline: "#1b1928" },
-  dress: { c: "#5b6bb5", shade: "#3c4488", outline: "#22264f" },
-  cloth: { c: "#ffffff", shade: "#c9cdea", outline: "#6b6f99" },
-  ribbon: { c: "#f2668b", shade: "#b83a63", outline: "#6b1c39" },
-  bell: { c: "#ffd45e", shade: "#cf8f2a", outline: "#6e4712" },
-  shoe: { c: "#4b3a52", shade: "#2f2336", outline: "#1b1320" },
-  dark: { c: "#3a2038", flat: true },
-  white: { c: "#ffffff", shade: "#e6e2f2", flat: true },
-  iris: { c: "#3f7fd6", flat: true },
-  irisGlow: { c: "#8fd8ff", flat: true },
-  shine: { c: "#ffffff", flat: true },
-  mouth: { c: "#c2415c", flat: true },
-  blush: { c: "#ff8fa3", flat: true, alpha: 0.5 },
-};
-const linear = (hex) => [1, 3, 5].map((i) => {
-  const v = parseInt(hex.slice(i, i + 2), 16) / 255;
-  return +(v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4).toFixed(5);
+// Lace: a fine net with flowers, a scalloped edge and holes along it. One
+// pattern wide; the seam is at the top.
+const lacePicture = png(256, 384, (u, v) => {
+  const x = u * 4; // the net has 4 cells across, 6 down
+  const y = v * 6;
+  const line = (d, w) => ease((w - Math.abs(d)) / (w * 0.6));
+  const cell = (t) => Math.abs(t - Math.round(t));
+  let on = Math.max(line(cell((x * 2 + y * 2) / 2) / 1.42, 0.05), line(cell((x * 2 - y * 2) / 2) / 1.42, 0.05)) * 0.85;
+  const edge = 5.05 + 0.75 * Math.sqrt(Math.max(0, Math.sin(Math.PI * u))); // scallop
+  const flower = (cx, cy, r, petals, turn = 0) => {
+    const [dx, dy] = [((x - cx + 6) % 4) - 2, y - cy];
+    const d = Math.hypot(dx, dy) / r;
+    if (d > 1.2) return;
+    const petal = 0.62 + 0.38 * Math.abs(Math.cos((Math.atan2(dy, dx) + turn) * (petals / 2)));
+    on = Math.max(on, ease((petal - d) / 0.1));
+    if (d < 0.24) on = Math.min(on, 1 - ease((0.24 - d) / 0.08));
+    on = Math.min(on, 1 - 0.75 * line(d - petal * 0.72, 0.05));
+  };
+  flower(2, 3.55, 1.15, 6);
+  flower(0, 2.2, 0.85, 5, 0.6);
+  flower(2, 1.35, 0.6, 5);
+  flower(0, 4.3, 0.5, 5);
+  if (v < 0.07) on = 1;
+  const inside = edge - y;
+  on = Math.max(on, line(inside - 0.16, 0.17), line(inside - 0.62, 0.06));
+  on *= ease(inside / 0.05);
+  return [30, 25, 35, 255 * clamp01(on)];
 });
+const MATERIALS = {
+  skin: { c: "#fbe9e2", shade: "#d9a79c", outline: "#7d5058", soft: true },
+  hair: { c: "#2b2635", shade: "#15121c", outline: "#060508", rim: 0.3 },
+  streak: { c: "#4d2a4f", shade: "#2a1530", outline: "#0d060f", rim: 0.2 },
+  tip: { c: "#5a3a5e", shade: "#331f38", outline: "#0d060f" },
+  hairDark: { c: "#2a2230", flat: true },
+  earInner: { c: "#9a6a80", shade: "#6b4358" },
+  base: { c: "#4a4654", shade: "#2c2936", outline: "#121017", soft: true },
+  shirt: { c: "#34303c", shade: "#1c1922", outline: "#08070a" },
+  leggings: { c: "#3f2f47", shade: "#251a2c", outline: "#0f0a12" },
+  dress: { c: "#2c2833", shade: "#17141c", outline: "#060508" },
+  wine: { c: "#8a1f3c", shade: "#561028", outline: "#24060f" },
+  sock: { c: "#2f2836", shade: "#19151e", outline: "#060508" },
+  ribbon: { c: "#7c1a36", shade: "#4a0d20", outline: "#20050d" },
+  ivory: { c: "#f6ecdc", shade: "#c9b49a" },
+  cord: { c: "#17141b", flat: true },
+  silver: { c: "#e4e6ee", shade: "#8b8fa3", outline: "#33353f", thin: true },
+  shoe: { c: "#26222b", shade: "#121015", outline: "#050406", rim: 0.25 },
+  sole: { c: "#17141a", shade: "#0c0a0e", outline: "#050406" },
+  lace: { c: "#ffffff", shade: "#ffffff", picture: lacePicture, see: true },
+  face: { c: "#ffffff", shade: "#dcaea4", soft: true, picture: facePicture },
+  mouth: { c: "#5a1c2a", flat: true },
+  eye: { c: "#ffffff", flat: true, picture: eyePicture },
+  lash: { c: "#120d14", flat: true },
+  teeth: { c: "#f8f4f0", flat: true },
+  tongue: { c: "#d9747c", flat: true },
+  shine: { c: "#ffffff", flat: true },
+  blush: { c: "#e8708a", flat: true, alpha: 0.38 },
+};
 const matNames = Object.keys(MATERIALS);
+const pictures = matNames.filter((n) => MATERIALS[n].picture);
 const materials = matNames.map((name) => {
   const m = MATERIALS[name];
   const c = linear(m.c);
   return {
     name,
-    pbrMetallicRoughness: { baseColorFactor: [...c, m.alpha || 1], metallicFactor: 0, roughnessFactor: 1 },
-    ...(m.alpha ? { alphaMode: "BLEND" } : {}),
+    pbrMetallicRoughness: { baseColorFactor: [...c, m.alpha || 1], ...(m.picture ? { baseColorTexture: { index: pictures.indexOf(name) } } : {}), metallicFactor: 0, roughnessFactor: 1 },
+    ...(m.alpha || m.see ? { alphaMode: "BLEND" } : {}),
+    ...(m.see ? { doubleSided: true } : {}),
     extensions: {
       KHR_materials_unlit: {},
       VRMC_materials_mtoon: {
         specVersion: "1.0",
         shadeColorFactor: linear(m.flat ? m.c : m.shade),
+        ...(m.picture ? { shadeMultiplyTexture: { index: pictures.indexOf(name) } } : {}),
         // Soft shading shows the shapes of the body, a hard edge suits cloth and hair.
         shadingShiftFactor: m.flat ? 0 : m.soft ? -0.3 : -0.1,
         shadingToonyFactor: m.soft ? 0.35 : 0.88,
         giEqualizationFactor: 0.9,
         ...(m.rim ? { parametricRimColorFactor: [m.rim, m.rim, m.rim], parametricRimFresnelPowerFactor: 4, parametricRimLiftFactor: 0, rimLightingMixFactor: 1 } : {}),
-        ...(m.outline ? { outlineWidthMode: "worldCoordinates", outlineWidthFactor: 0.0018, outlineColorFactor: linear(m.outline), outlineLightingMixFactor: 0 } : { outlineWidthMode: "none" }),
+        ...(m.outline ? { outlineWidthMode: "worldCoordinates", outlineWidthFactor: m.thin ? 0.0005 : 0.0016, outlineColorFactor: linear(m.outline), outlineLightingMixFactor: 0 } : { outlineWidthMode: "none" }),
       },
     },
   };
@@ -734,7 +1299,7 @@ function accessor(array, type, componentType, target, minmax, normalized) {
   const pad = (4 - (buf.length % 4)) % 4;
   chunks.push(buf, Buffer.alloc(pad));
   binLength += buf.length + pad;
-  const size = { SCALAR: 1, VEC3: 3, VEC4: 4, MAT4: 16 }[type];
+  const size = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT4: 16 }[type];
   const acc = { bufferView: bufferViews.length - 1, componentType, count: array.length / size, type, ...(normalized ? { normalized } : {}) };
   if (minmax) {
     acc.min = [0, 1, 2].map((k) => array.reduce((m, v, i) => (i % 3 === k ? Math.min(m, v) : m), Infinity));
@@ -744,7 +1309,31 @@ function accessor(array, type, componentType, target, minmax, normalized) {
   return accessors.length - 1;
 }
 
-const PRESETS = ["happy", "angry", "sad", "relaxed", "surprised", "aa", "ih", "ou", "ee", "oh", "blink", "blinkLeft", "blinkRight", "lookUp", "lookDown", "lookLeft", "lookRight"];
+/** Other data in the file, such as a picture. */
+function blob(data) {
+  bufferViews.push({ buffer: 0, byteOffset: binLength, byteLength: data.length });
+  const pad = (4 - (data.length % 4)) % 4;
+  chunks.push(data, Buffer.alloc(pad));
+  binLength += data.length + pad;
+  return bufferViews.length - 1;
+}
+
+/** Offsets of a face shape: most points don't move, so only those that do are stored. */
+function sparse(list) {
+  const moved = list.map((_, i) => i).filter((i) => Math.hypot(...list[i]) > 1e-6);
+  const range = (pick) => [0, 1, 2].map((k) => moved.reduce((m, i) => pick(m, list[i][k]), 0));
+  const acc = { componentType: 5126, count: list.length, type: "VEC3", min: range(Math.min), max: range(Math.max) };
+  if (moved.length) {
+    const at = accessors[accessor(Uint32Array.from(moved), "SCALAR", 5125)].bufferView;
+    const values = accessors[accessor(Float32Array.from(moved.flatMap((i) => list[i])), "VEC3", 5126)].bufferView;
+    accessors.splice(-2); // only their data is used
+    acc.sparse = { count: moved.length, indices: { bufferView: at, componentType: 5125 }, values: { bufferView: values } };
+  }
+  accessors.push(acc);
+  return accessors.length - 1;
+}
+
+const PRESETS = ["happy", "angry", "sad", "relaxed", "surprised", "aa", "ih", "ou", "ee", "oh", "blink", "blinkLeft", "blinkRight"];
 const CUSTOM = ["embarrassed", "excited"];
 const morphNames = [...PRESETS, ...CUSTOM];
 const meshNames = ["Body", "Face", ...Object.keys(CLOTHES)];
@@ -759,7 +1348,7 @@ const meshes = meshNames.map((name) => {
       for (const i of p.index) index.push(i + base);
       if (name === "Face") for (const m of morphNames) morphs[m].push(...(p.morphs[m] || p.verts.map(() => [0, 0, 0])));
     }
-    const joints = new Uint8Array(verts.length * 4);
+    const joints = new Uint16Array(verts.length * 4); // there are more than 255 bones
     const weights = new Uint8Array(verts.length * 4);
     verts.forEach((v, i) => {
       const w = Object.entries(v.w).filter(([, k]) => k > 1e-4);
@@ -776,23 +1365,27 @@ const meshes = meshNames.map((name) => {
       attributes: {
         POSITION: accessor(f32(verts.map((v) => v.p)), "VEC3", 5126, 34962, true),
         NORMAL: accessor(f32(verts.map((v) => v.n)), "VEC3", 5126, 34962),
-        JOINTS_0: accessor(joints, "VEC4", 5121, 34962),
+        JOINTS_0: accessor(joints, "VEC4", 5123, 34962),
+        ...(verts.some((v) => v.uv) ? { TEXCOORD_0: accessor(f32(verts.map((v) => v.uv || [0, 0])), "VEC2", 5126, 34962) } : {}),
         WEIGHTS_0: accessor(weights, "VEC4", 5121, 34962, false, true),
       },
       indices: accessor(verts.length > 65535 ? Uint32Array.from(index) : Uint16Array.from(index), "SCALAR", verts.length > 65535 ? 5125 : 5123, 34963),
       material: matNames.indexOf(material),
-      ...(name === "Face" ? { targets: morphNames.map((m) => ({ POSITION: accessor(f32(morphs[m]), "VEC3", 5126, 34962, true) })) } : {}),
+      ...(name === "Face" ? { targets: morphNames.map((m) => ({ POSITION: sparse(morphs[m]) })) } : {}),
     };
   });
   return { name, primitives, ...(name === "Face" ? { extras: { targetNames: morphNames }, weights: morphNames.map(() => 0) } : {}) };
 });
 
+const follows = ({ source, weight, kind = "rotation", axis }) => ({
+  [kind]: { source: boneId(source), weight, ...(kind === "roll" ? { rollAxis: axis } : kind === "aim" ? { aimAxis: axis } : {}) },
+});
 const nodes = boneNames.map((n) => {
   const [parent, ...pos] = BONES[n];
   const from = parent ? BONES[parent].slice(1) : [0, 0, 0];
   const children = boneNames.filter((c) => BONES[c][0] === n).map(boneId);
   return { name: n.replace("h:", ""), translation: V.sub(pos, from).map((v) => +v.toFixed(6)), ...(children.length ? { children } : {}),
-    ...(FOLLOW[n] ? { extensions: { VRMC_node_constraint: { specVersion: "1.0", constraint: { rotation: { source: boneId(FOLLOW[n].source), weight: FOLLOW[n].weight } } } } } : {}) };
+    ...(FOLLOW[n] ? { extensions: { VRMC_node_constraint: { specVersion: "1.0", constraint: follows(FOLLOW[n]) } } } : {}) };
 });
 const inverse = Float32Array.from(boneNames.flatMap((n) => {
   const [, x, y, z] = BONES[n];
@@ -811,7 +1404,7 @@ const expression = (name) => ({
   overrideLookAt: "none",
   overrideMouth: "none",
 });
-const range = { inputMaxValue: 45, outputScale: 1 };
+const range = (degrees) => ({ inputMaxValue: 60, outputScale: degrees });
 const json = {
   asset: { version: "2.0", generator: "waifu-pet-3d scripts/make-model.js" },
   extensionsUsed: ["VRMC_vrm", "VRMC_springBone", "VRMC_node_constraint", "VRMC_materials_mtoon", "KHR_materials_unlit"],
@@ -820,6 +1413,9 @@ const json = {
   nodes,
   meshes,
   materials,
+  images: pictures.map((n) => ({ name: n, mimeType: "image/png", bufferView: blob(MATERIALS[n].picture) })),
+  samplers: [{ magFilter: 9729, minFilter: 9987, wrapS: 33071, wrapT: 33071 }, { magFilter: 9729, minFilter: 9987, wrapS: 10497, wrapT: 33071 }],
+  textures: pictures.map((n, i) => ({ source: i, sampler: n === "lace" ? 1 : 0 })),
   skins: [{ joints: boneNames.map(boneId), skeleton: 0, inverseBindMatrices: accessor(inverse, "MAT4", 5126) }],
   accessors,
   bufferViews,
@@ -839,7 +1435,7 @@ const json = {
         modification: "allowModificationRedistribution",
       },
       humanoid: { humanBones: Object.fromEntries(boneNames.filter((n) => n.startsWith("h:")).map((n) => [n.slice(2), { node: boneId(n) }])) },
-      lookAt: { type: "expression", offsetFromHeadBone: [0, 0.087, 0.09], rangeMapHorizontalInner: range, rangeMapHorizontalOuter: range, rangeMapVerticalDown: range, rangeMapVerticalUp: range },
+      lookAt: { type: "bone", offsetFromHeadBone: [0, 0.093, 0.07], rangeMapHorizontalInner: range(16), rangeMapHorizontalOuter: range(16), rangeMapVerticalDown: range(11), rangeMapVerticalUp: range(11) },
       expressions: {
         preset: Object.fromEntries(PRESETS.map((n) => [n, expression(n)])),
         custom: Object.fromEntries(CUSTOM.map((n) => [n, expression(n)])),
@@ -848,19 +1444,23 @@ const json = {
     VRMC_springBone: {
       specVersion: "1.0",
       colliders: [
-        { node: boneId("h:head"), shape: { sphere: { offset: [0, 0.1, 0], radius: 0.112 } } },
+        { node: boneId("h:head"), shape: { sphere: { offset: [0, 0.112, -0.012], radius: 0.088 } } },
         { node: boneId("h:chest"), shape: { capsule: { offset: [0, 0.19, -0.005], radius: 0.085, tail: [0, -0.02, 0] } } },
         { node: boneId("h:hips"), shape: { sphere: { offset: [0, -0.03, -0.01], radius: 0.11 } } },
         ...["left", "right"].map((side) => ({
           node: boneId(`h:${side}UpperLeg`),
           shape: { capsule: { offset: [0, -0.03, 0.005], radius: 0.074, tail: [side === "left" ? -0.006 : 0.006, -0.38, 0.004] } },
         })),
+        ...["left", "right"].map((side) => ({
+          node: boneId(`h:${side}LowerLeg`),
+          shape: { capsule: { offset: [0, 0, -0.002], radius: 0.058, tail: [side === "left" ? -0.004 : 0.004, -0.3, -0.008] } },
+        })),
       ],
-      colliderGroups: [{ name: "body", colliders: [0, 1, 2] }, { name: "legs", colliders: [3, 4] }],
+      colliderGroups: [{ name: "body", colliders: [0, 1, 2] }, { name: "legs", colliders: [3, 4, 5, 6] }],
       springs: springs.map((s) => ({
         name: s.name,
         joints: s.joints.map((n) => ({ node: boneId(n), hitRadius: s.radius || 0.012, stiffness: s.stiffness, gravityPower: s.gravity, gravityDir: [0, -1, 0], dragForce: s.drag })),
-        ...(s.name.startsWith("HairBack") ? { colliderGroups: [0] } : s.name === "Skirt" ? { colliderGroups: [1] } : {}),
+        ...(/^(HairBack|Bow)/.test(s.name) ? { colliderGroups: [0] } : s.name === "Skirt" ? { colliderGroups: [1] } : {}),
       })),
     },
   },

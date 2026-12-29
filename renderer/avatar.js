@@ -110,7 +110,7 @@
       }
       this.findTail();
       vrm.scene.traverse((o) => {
-        const c = window.WaifuClothes.piece(o.name, o.userData);
+        const c = window.WaifuClothes.piece(o.userData.name || o.name, o.userData);
         if (c) this.clothes.push({ ...c, object: o });
       });
       this.wear();
@@ -414,7 +414,7 @@
             joint,
             stiffness: joint.settings.stiffness,
             gravity: joint.settings.gravityDir.clone().multiplyScalar(joint.settings.gravityPower),
-            down: isGuided(joint.bone) ? 0 : /skirt|dress|cloth|coat|tops/i.test(joint.bone.name) ? 0.8 : 0.4,
+            down: isGuided(joint.bone) || window.WaifuCollisions.BODY.test(joint.bone.name) ? 0 : /skirt|dress|cloth|coat|tops/i.test(joint.bone.name) ? 0.8 : 0.4,
           }));
       }
       const calm = Math.min(1, this.sit * 5);
@@ -654,6 +654,24 @@
       }
     }
 
+    /** Like vrm.update(), but what hangs from her moves last, once her arms are where they stay. */
+    updateModel(dt) {
+      const { vrm, collisions } = this;
+      if (!collisions || this.flags.nomotion) return vrm.update(dt);
+      const settle = () => {
+        vrm.humanoid.update();
+        if (vrm.nodeConstraintManager) vrm.nodeConstraintManager.update();
+      };
+      settle();
+      if (vrm.lookAt) vrm.lookAt.update(dt);
+      if (vrm.expressionManager) vrm.expressionManager.update();
+      if (collisions.update(dt)) settle();
+      vrm.scene.updateMatrixWorld(true);
+      collisions.moveShapes();
+      if (vrm.springBoneManager) vrm.springBoneManager.update(dt);
+      for (const m of vrm.materials || []) if (m.update) m.update(dt);
+    }
+
     update(dt) {
       const now = performance.now();
       this.steer(dt);
@@ -664,9 +682,7 @@
         this.applyTail(dt);
         this.settleCloth();
       }
-      this.vrm.update(dt);
-      // Touching: only now is it known where her clothes are.
-      if (!this.flags.nomotion && this.collisions && this.collisions.update(dt)) this.vrm.humanoid.update();
+      this.updateModel(dt);
       this.renderer.render(this.scene, this.camera);
     }
   }
