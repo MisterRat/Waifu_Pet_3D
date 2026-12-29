@@ -251,6 +251,16 @@ test("poses: walking and sitting stay on the ground for any leg proportions", ()
   for (const n of Poses.ACTIONS) assert.ok(Poses.motionNames().includes(n));
 });
 
+test("poses: dragging rotates her without limits and follows the cursor", () => {
+  const near = (a, b) => Object.keys(b).forEach((k) => assert.ok(Math.abs(a[k] - b[k]) < 1e-9, `${k}: ${a[k]} is not ${b[k]}`));
+  const at = (turn, tilt, roll = 0) => ({ turn, tilt, roll });
+  near(Poses.rotateView(at(0, 0), 30, 20), { turn: 30, tilt: 20 });
+  near(Poses.rotateView(at(170, 170), 0, 20), { turn: 170, tilt: -170 }); // over the top
+  near(Poses.rotateView(at(170, 0), 20, 0), { turn: -170, tilt: 0 });
+  near(Poses.rotateView(at(0, 180), 10, 0), { turn: -10, tilt: -180 }); // upside down
+  near(Poses.rotateView(at(0, 0, 90), 0, 10), { turn: 10, tilt: 0 }); // lying on her side
+});
+
 test("poses: spin ends exactly where it began, tail motion needs a tail", () => {
   const spin = Poses.MOTIONS.spin;
   assert.ok(Math.abs(spin.frame(spin.duration).turn - Math.PI * 2) < 1e-9);

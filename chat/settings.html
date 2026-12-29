@@ -429,9 +429,17 @@
           <div class="txt"><div class="name">Turn</div></div>
           <div class="ctl"><input id="frameTurn" type="range" min="-180" max="180" step="1" /><span class="val" id="frameTurnVal"></span></div>
         </div>
+        <div class="setting">
+          <div class="txt"><div class="name">Tilt</div></div>
+          <div class="ctl"><input id="frameTilt" type="range" min="-180" max="180" step="1" /><span class="val" id="frameTiltVal"></span></div>
+        </div>
+        <div class="setting">
+          <div class="txt"><div class="name">Roll</div></div>
+          <div class="ctl"><input id="frameRoll" type="range" min="-180" max="180" step="1" /><span class="val" id="frameRollVal"></span></div>
+        </div>
         <div class="actions">
           <button id="resetFrame" class="btn secondary small">Reset framing</button>
-          <div class="hint" style="color: var(--muted); font-size: 11px">On the pet itself: mouse wheel zooms, right-drag up/down moves her, right-drag left/right turns her.</div>
+          <div class="hint" style="color: var(--muted); font-size: 11px">On the pet itself: mouse wheel zooms, right-drag rotates her any way you like, Ctrl + right-drag rolls her, middle-drag (or Shift + right-drag) moves her.</div>
         </div>
       </div>
     </section>

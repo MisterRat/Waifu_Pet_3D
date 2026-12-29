@@ -75,13 +75,15 @@ a given name wins.
 | Left-click | She reacts |
 | Left-drag | Move her anywhere on any monitor |
 | Mouse wheel | Zoom (0.4× to 20×) |
-| Right-drag up/down | Move her inside the window |
-| Right-drag left/right | Turn her around |
+| Right-drag | Rotate her in 3D: any angle, in every pose |
+| Ctrl + right-drag left/right | Roll her sideways |
+| Middle-drag, or Shift + right-drag | Move her inside the window |
+| Right-click → Face Me | Turn her back to face you |
 | Right-click | The same menu as the tray icon |
 | Tray → Chat | Open the chat window |
 | Enter / Shift+Enter (chat) | Send / start a new line in the message |
 
-Zoom, position and turn are remembered per model. Where she and the chat window
+Zoom, position and rotation are remembered per model. Where she and the chat window
 sit on the desktop is remembered too.
 
 Behaviour (each part has an off switch in Settings):

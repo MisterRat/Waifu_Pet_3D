@@ -74,6 +74,8 @@ const RANGE_FORMAT = {
   frameX: (v) => v.toFixed(2),
   frameY: (v) => v.toFixed(2),
   frameTurn: (v) => v.toFixed(0) + "°",
+  frameTilt: (v) => v.toFixed(0) + "°",
+  frameRoll: (v) => v.toFixed(0) + "°",
   tailWagGain: (v) => v.toFixed(1) + "×",
   ttsSpeed: (v) => v.toFixed(2) + "×",
   modelSpeed: (v) => v.toFixed(2) + "×",
@@ -94,7 +96,7 @@ $("modelSpeedOn").addEventListener("change", () => {
 // Framing sliders the user has moved since the model's values were loaded. Only
 // these are saved, so a mouse-wheel zoom or right-drag done in the pet while
 // this window is open is never overwritten by the slider's stale value.
-const FRAME_FIELDS = { frameZoom: "zoom", frameX: "x", frameY: "y", frameTurn: "turn" };
+const FRAME_FIELDS = { frameZoom: "zoom", frameX: "x", frameY: "y", frameTurn: "turn", frameTilt: "tilt", frameRoll: "roll" };
 const framingTouched = new Set();
 for (const id of Object.keys(FRAME_FIELDS)) $(id).addEventListener("input", () => framingTouched.add(id));
 
@@ -184,6 +186,8 @@ function fillModelOverrides(models) {
   $("frameX").value = Number.isFinite(f.x) ? f.x : 0;
   $("frameY").value = Number.isFinite(f.y) ? f.y : 0;
   $("frameTurn").value = Number.isFinite(f.turn) ? f.turn : 0;
+  $("frameTilt").value = Number.isFinite(f.tilt) ? f.tilt : 0;
+  $("frameRoll").value = Number.isFinite(f.roll) ? f.roll : 0;
   framingTouched.clear();
   updateRangeLabels();
 }
@@ -216,6 +220,8 @@ $("resetFrame").addEventListener("click", () => {
   $("frameX").value = 0;
   $("frameY").value = 0;
   $("frameTurn").value = 0;
+  $("frameTilt").value = 0;
+  $("frameRoll").value = 0;
   for (const id of Object.keys(FRAME_FIELDS)) framingTouched.add(id);
   updateRangeLabels();
 });

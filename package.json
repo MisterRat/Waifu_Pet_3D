@@ -1,6 +1,6 @@
 {
   "name": "waifu-pet-3d",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "3D VRM desktop pet with OpenAI-compatible chat, voice and proactive companionship",
   "author": "MisterRat",
   "private": true,

@@ -21,6 +21,8 @@
   const CLIP_FADE = 0.35; // seconds
   const LOOP_SECONDS = [14, 26]; // how long a built-in idle loop plays before the next
 
+  const SUN = new K.Vector3(0.6, 1.2, 2);
+
   class Avatar {
     /**
      * @param {HTMLElement} container
@@ -30,7 +32,8 @@
     constructor(container, info, flags = {}) {
       this.info = info;
       this.flags = flags;
-      this.framing = { zoom: 1, x: 0, y: 0, turn: 0 };
+      this.framing = { zoom: 1, x: 0, y: 0, turn: 0, tilt: 0, roll: 0 };
+      this.sitFree = false; // the user has turned her while she sat, so she no longer turns side-on herself
       this.turnNow = 0; // degrees she is turned right now (framing, or where she walks)
       this.walking = 0; // direction: -1 left, 1 right, 0 not walking
       this.walk = { k: 0, t: 0, dir: 1, rate: 1 };
@@ -60,7 +63,7 @@
       this.scene = new K.Scene();
       this.camera = new K.PerspectiveCamera(FOV, 1, 0.1, 100);
       const sun = new K.DirectionalLight(0xffffff, Math.PI * 0.9);
-      sun.position.set(0.6, 1.2, 2);
+      this.sun = sun; // moves with the camera, so she is lit from every side you look from
       this.scene.add(sun, new K.AmbientLight(0xffffff, 0.45));
       this.body = new K.Group(); // turned by the user
       this.scene.add(this.body);
@@ -160,7 +163,7 @@
     }
 
     /**
-     * zoom 1 = she fits the window; turn in degrees; x/y move her by a fraction of
+     * zoom 1 = she fits the window; turn, tilt and roll in degrees; x/y move her by a fraction of
      * the window at zoom 1, so zooming keeps what is in the middle in the middle.
      */
     setFraming(f) {
@@ -169,35 +172,69 @@
     }
 
     applyFraming() {
+      this.steer(0);
+    }
+
+    /**
+     * Turn her towards where she walks and back to how the user turned her, then
+     * put the camera where the user looks from. Turning moves her; tilt and roll
+     * move the camera around her, so hair and clothes keep hanging down.
+     */
+    steer(dt) {
+      const w = this.walk;
+      w.k = Math.min(1, Math.max(0, w.k + (this.walking ? dt : -dt) / 0.45));
+      const f = this.framing;
+      let turn = f.turn;
+      // Sitting down she turns side-on, unless the user has turned her while sitting.
+      if (!this.sitFree && Math.abs(turn) < SIT_TURN) {
+        turn += ((turn < 0 ? -SIT_TURN : SIT_TURN) - turn) * smooth(this.sit * 4);
+      }
+      const walk = w.steers ? smooth(w.k) : 0;
+      this.turnNow = turn + (w.dir * 78 - turn) * walk;
+      this.tiltNow = f.tilt * (1 - walk); // she walks upright
+      this.rollNow = f.roll * (1 - walk);
+      this.body.rotation.y = this.turnNow * DEG;
+      this.placeCamera();
+    }
+
+    placeCamera() {
       const w = window.innerWidth;
       const h = window.innerHeight;
       const c = this.camera;
-      const visible = Math.max(this.height * HEADROOM, (this.halfWidth * 2.1 * h) / w);
+      const { x, y, zoom } = this.framing;
+      const roll = this.rollNow * DEG;
+      const upright = Math.max(this.height * HEADROOM, (this.halfWidth * 2.1 * h) / w);
+      // Lying across the window she needs its width, so step back far enough.
+      const across = Math.abs(Math.cos(roll)) * this.halfWidth * 2.1 + Math.abs(Math.sin(roll)) * this.height * HEADROOM;
+      const visible = Math.max(upright, (across * h) / w);
       const mid = this.bottom + this.height * (HEADROOM / 2 - 0.02);
       const dist = visible / 2 / Math.tan((FOV * DEG) / 2) + this.height * 0.1;
       c.aspect = w / h;
       c.near = dist * 0.05;
       c.far = dist * 4;
-      c.position.set(0, mid, dist);
-      c.rotation.set(0, 0, 0);
-      c.zoom = this.framing.zoom;
-      const { x, y, zoom } = this.framing;
+      c.zoom = zoom;
+      // Around the middle of her body, which is lower while she sits.
+      const drop = (Poses.sitFrame(1, this.legs).hips[1] * this.hipsRest.y * smooth(this.sit)) / 2;
+      c.quaternion.setFromEuler(this._e.set(-this.tiltNow * DEG, 0, roll, "XYZ"));
+      c.position.set(0, -drop, dist).applyQuaternion(c.quaternion);
+      c.position.y += mid + drop;
+      this.sun.position.copy(SUN).applyQuaternion(c.quaternion);
       c.setViewOffset(w, h, -x * zoom * w, -y * zoom * h, w, h);
       c.updateMatrixWorld(true);
-      this.steer(0);
-      this.pixelsPerMetre = (h / visible) * this.framing.zoom;
+      this.pixelsPerMetre = (h / visible) * zoom;
+      this.uprightPixelsPerMetre = (h / upright) * zoom;
     }
 
-    /** Turn her towards where she walks, and back to how the user turned her. */
-    steer(dt) {
-      const w = this.walk;
-      w.k = Math.min(1, Math.max(0, w.k + (this.walking ? dt : -dt) / 0.45));
-      let turn = this.framing.turn;
-      // She sits side-on, which shows the pose best and keeps short skirts decent.
-      const side = Math.sign(turn) * Math.min(130, Math.max(SIT_TURN, Math.abs(turn))) || SIT_TURN;
-      turn += (side - turn) * smooth(this.sit * 4);
-      this.turnNow = turn + (w.dir * 78 - turn) * smooth(w.k);
-      this.body.rotation.y = this.turnNow * DEG;
+    /** The user takes hold of her: whatever angle she is at now becomes the user's. */
+    grab() {
+      Object.assign(this.framing, { turn: this.turnNow, tilt: this.tiltNow, roll: this.rollNow });
+      this.walk.steers = false;
+      if (this.sit > 0) this.sitFree = true;
+    }
+
+    /** Rotate from the framing `from` by a mouse movement in degrees, as seen on screen. No limits. */
+    rotate(from, dx, dy) {
+      this.setFraming(Poses.rotateView(from, dx, dy));
     }
 
     /** Walk in this direction (-1 / 1), or stop (0). Returns the matching speed in pixels per second. */
@@ -205,6 +242,7 @@
       this.walking = dir;
       if (!dir) return 0;
       this.walk.dir = dir;
+      this.walk.steers = true;
       const speed = Poses.walkSpeed(this.legs) * this.hipsRest.y * this.pixelsPerMetre;
       this.walk.rate = Math.min(1, maxSpeed / speed); // zoomed in: slower steps, not sliding feet
       return speed * this.walk.rate;
@@ -461,12 +499,16 @@
       const face = this.look || { x: 0, y: 0 };
       // Direction to look in, seen from the camera, then relative to how she is turned.
       const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
-      let yaw = wrap(Math.atan2(face.x * 1.1, 1) - this.turnNow * DEG);
-      let pitch = -face.y * 0.55;
-      const reachable = Math.abs(yaw) < 1.7;
+      const side = Math.atan2(face.x * 1.1, 1);
+      const down = -face.y * 0.55;
+      const to = this._v.set(Math.sin(side) * Math.cos(down), -Math.sin(down), Math.cos(side) * Math.cos(down));
+      to.applyQuaternion(this.camera.quaternion);
+      let yaw = wrap(Math.atan2(to.x, to.z) - this.turnNow * DEG);
+      let pitch = -Math.asin(Math.max(-1, Math.min(1, to.y)));
+      const reachable = Math.abs(yaw) < 1.7 && Math.abs(pitch) < 1.2;
       if (!reachable) yaw = pitch = 0; // turned away: she looks where she is facing
       const headYaw = Math.max(-0.95, Math.min(0.95, yaw)) * 0.62;
-      const headPitch = pitch * 0.6;
+      const headPitch = Math.max(-0.9, Math.min(0.9, pitch)) * 0.6;
       const ease = 1 - Math.exp(-dt * 7);
       this.headLook.yaw += (headYaw * this.gazeWeight - this.headLook.yaw) * ease;
       this.headLook.pitch += (headPitch * this.gazeWeight - this.headLook.pitch) * ease;

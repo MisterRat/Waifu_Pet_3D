@@ -506,8 +506,8 @@ function buildTray() {
 }
 
 /** Menu: have her do something now. */
-function playOnPet(name) {
-  if (petWin && !petWin.isDestroyed()) petWin.webContents.send("pet:play", { kind: "motion", name });
+function playOnPet(name, kind = "motion") {
+  if (petWin && !petWin.isDestroyed()) petWin.webContents.send("pet:play", { kind, name });
 }
 
 function makeTrayMenu() {
@@ -536,6 +536,7 @@ function makeTrayMenu() {
     { label: "Walk Across the Screen", click: () => playOnPet("walk") },
     { label: "Sit Down", click: () => playOnPet("sit") },
     { label: "Stand Up", click: () => playOnPet("stand") },
+    { label: "Face Me", click: () => playOnPet("front", "view") },
     { type: "separator" },
     { label: "Model", submenu: modelMenu },
     { label: "Size", submenu: sizeMenu },
@@ -729,16 +730,19 @@ function registerWindowIpc() {
   });
 
   // The pet window reports how the user framed the model (mouse-wheel zoom /
-  // right-drag to move or turn her); remember it per model.
+  // right-drag to rotate her, middle-drag to move her); remember it per model.
   ipcMain.on("pet:save-framing", (e, f) => {
     if (!fromPet(e) || !loadedModel || !f) return;
-    if (!finite(f.zoom, f.x, f.y, f.turn)) return;
+    if (!finite(f.zoom, f.x, f.y, f.turn, f.tilt, f.roll)) return;
+    const angle = (a) => Math.min(180, Math.max(-180, a));
     const framing = {
       // Same zoom range as the pet window (renderer/pet.js ZOOM_MIN/ZOOM_MAX).
       zoom: Math.min(20, Math.max(0.4, f.zoom)),
       x: Math.min(1, Math.max(-1, f.x)),
       y: Math.min(1, Math.max(-1, f.y)),
-      turn: Math.min(180, Math.max(-180, f.turn)),
+      turn: angle(f.turn),
+      tilt: angle(f.tilt),
+      roll: angle(f.roll),
     };
     settings.update({ models: { [loadedModel]: { framing } } });
   });

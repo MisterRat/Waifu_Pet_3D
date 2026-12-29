@@ -360,6 +360,19 @@
   /** Is this bone moved by walking and sitting (so reactions must leave it alone then)? */
   const isLegBone = (bone) => bone === "hips" || /(Leg|Foot|Toes)$/.test(bone);
 
+  /**
+   * Turn, tilt and roll (degrees) after dragging her dx to the right and dy down
+   * on screen. The drag follows what is under the cursor, also when she is rolled
+   * over or upside down. Every angle can be reached; they wrap around at 180.
+   */
+  function rotateView({ turn, tilt, roll }, dx, dy) {
+    const wrap = (d) => ((((d + 180) % 360) + 360) % 360) - 180;
+    const r = (roll * PI) / 180;
+    const x = dx * cos(r) + dy * sin(r);
+    const y = dy * cos(r) - dx * sin(r);
+    return { turn: wrap(turn + (Math.abs(tilt) > 90 ? -x : x)), tilt: wrap(tilt + y) };
+  }
+
   /** How far a reaction has eased in (0..1) at time t. */
   function envelope(motion, t) {
     const e = motion.ease ?? 0.3;
@@ -405,5 +418,5 @@
 
   const isArmBone = (bone) => /(UpperArm|LowerArm|Hand|Proximal|Intermediate|Distal|Metacarpal)$/.test(bone);
 
-  return { ACTIONS, walkSpeed, walkFrame, sitFrame, isLegBone, REST, IDLES, MOTIONS, MOODS, TAIL_SPEED, envelope, isTailBone, isArmBone, motionNames, smooth };
+  return { rotateView, ACTIONS, walkSpeed, walkFrame, sitFrame, isLegBone, REST, IDLES, MOTIONS, MOODS, TAIL_SPEED, envelope, isTailBone, isArmBone, motionNames, smooth };
 });

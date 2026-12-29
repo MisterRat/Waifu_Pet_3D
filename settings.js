@@ -72,8 +72,8 @@ const DEFAULTS = {
   },
   // Per-model overrides: { <ModelName>: { systemPrompt?, voice?, framing? } }.
   // Empty/missing values fall back to the global chat.systemPrompt / tts.voice.
-  // framing = { zoom, x, y, turn }: how the model sits in the window (x/y are
-  // fractions of the window at zoom 1, 0 = centered; turn = degrees she is turned).
+  // framing = { zoom, x, y, turn, tilt, roll }: how the model sits in the window (x/y are
+  // fractions of the window at zoom 1, 0 = centered; the rest = degrees she is turned, tilted and rolled).
   models: {},
 };
 

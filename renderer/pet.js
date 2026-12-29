@@ -84,13 +84,15 @@
   }
 
   // --- Framing: how she sits inside the window, remembered per model ---
-  // Zoom (mouse wheel), up/down and turn (right-drag); Settings can also set
-  // these and left/right. The Size setting controls the WINDOW size.
+  // Zoom (mouse wheel), turn and tilt (right-drag), roll (Ctrl + right-drag) and
+  // place (middle-drag or Shift + right-drag); Settings has them all too. The Size setting controls the WINDOW size.
   // Limits: main.js clamps saved framing to the same ranges (keep in sync).
   function applySavedFraming() {
     const f = (cfg.models && cfg.models[modelName] && cfg.models[modelName].framing) || {};
     const num = (v, d) => (Number.isFinite(v) ? v : d);
-    avatar.setFraming({ zoom: clampZoom(num(f.zoom, 1)), x: num(f.x, 0), y: num(f.y, 0), turn: num(f.turn, 0) });
+    const turn = num(f.turn, 0);
+    if (avatar.sitting && Math.abs(turn - avatar.framing.turn) > 0.01) avatar.sitFree = true; // turned in Settings
+    avatar.setFraming({ zoom: clampZoom(num(f.zoom, 1)), x: num(f.x, 0), y: num(f.y, 0), turn, tilt: num(f.tilt, 0), roll: num(f.roll, 0) });
   }
   function applyTailGain() {
     const g = Number((cfg.pet || {}).tailWagGain);
@@ -99,9 +101,9 @@
   function clampZoom(z) {
     return Math.min(20, Math.max(0.4, z));
   }
-  // She may sink or rise almost fully out of the window (a part of her stays
+  // Left/right works the same. She may sink or rise almost fully out of the window (a part of her stays
   // visible, so she can be grabbed again).
-  function clampOffY(y, zoom = avatar.framing.zoom) {
+  function clampOff(y, zoom = avatar.framing.zoom) {
     const lim = Math.min(1, 0.4 + 0.4 / zoom);
     return Math.min(lim, Math.max(-lim, y));
   }
@@ -115,7 +117,7 @@
   window.addEventListener("wheel", (e) => {
     e.preventDefault();
     const zoom = clampZoom(avatar.framing.zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1));
-    avatar.setFraming({ zoom, y: clampOffY(avatar.framing.y, zoom) });
+    avatar.setFraming({ zoom, x: clampOff(avatar.framing.x, zoom), y: clampOff(avatar.framing.y, zoom) });
     scheduleSaveFraming();
   }, { passive: false });
 
@@ -199,7 +201,7 @@
     const w = await window.pet.walkArea();
     if (!w || drag || request !== walkRequest) return;
     // Keep her body on the screen: how far the window's left edge may go.
-    const s = avatar.pixelsPerMetre;
+    const s = avatar.uprightPixelsPerMetre;
     const centre = w.width / 2 + avatar.framing.x * avatar.framing.zoom * w.width;
     const half = Math.min(avatar.halfWidth * s, w.width / 2);
     const lo = w.area.x + half - centre;
@@ -375,7 +377,12 @@
   // Settings → Test page: play exactly what was clicked, the same way a chat tag would.
   window.pet.onPlay(({ kind, name }) => {
     lastInteractionAt = performance.now();
-    if (kind === "emotion") avatar.playFace(name);
+    if (kind === "view") {
+      // Menu: back to facing the user, also while she sits.
+      avatar.grab();
+      avatar.setFraming({ turn: 0, tilt: 0, roll: 0 });
+      scheduleSaveFraming();
+    } else if (kind === "emotion") avatar.playFace(name);
     else if (kind === "motion") avatar.playMotion(name);
     else if (kind === "idle") avatar.playIdle(name);
   });
@@ -401,17 +408,25 @@
       if (Math.abs(e.clientX - drag.x0) + Math.abs(e.clientY - drag.y0) > 5) drag.moved = true;
       if (drag.moved) {
         if (drag.kind === "model") {
-          // Right-drag: up/down moves her inside the window, left/right turns
-          // her around. The first few pixels decide which, so moving her never
-          // turns her by accident.
+          // Right-drag rotates her freely, like any 3D viewer. With Shift (or the
+          // middle button) it moves her inside the window, with Ctrl it rolls her.
           const dx = e.clientX - drag.x0;
           const dy = e.clientY - drag.y0;
-          if (!drag.axis) drag.axis = Math.abs(dx) > Math.abs(dy) ? "turn" : "move";
-          if (drag.axis === "turn") {
-            const turn = drag.turn0 + (dx / window.innerWidth) * 240;
-            avatar.setFraming({ turn: ((((turn + 180) % 360) + 360) % 360) - 180 });
+          if (!drag.from) {
+            if (drag.does !== "move") avatar.grab();
+            drag.from = { ...avatar.framing };
+          }
+          const { zoom } = avatar.framing;
+          const degrees = 240 / window.innerWidth; // per pixel
+          if (drag.does === "move") {
+            avatar.setFraming({
+              x: clampOff(drag.from.x + dx / window.innerWidth / zoom),
+              y: clampOff(drag.from.y + dy / window.innerHeight / zoom),
+            });
+          } else if (drag.does === "roll") {
+            avatar.setFraming({ roll: ((((drag.from.roll + dx * degrees + 180) % 360) + 360) % 360) - 180 });
           } else {
-            avatar.setFraming({ y: clampOffY(drag.yOffset0 + dy / window.innerHeight / avatar.framing.zoom) });
+            avatar.rotate(drag.from, dx * degrees, dy * degrees);
           }
         } else {
           // Left-drag: move the window. Absolute positioning: jump the window
@@ -441,7 +456,7 @@
   window.addEventListener("mousedown", (e) => {
     // preventDefault stops Chromium's middle-button auto-scroll from starting
     e.preventDefault();
-    if (e.button !== 0 && e.button !== 2) return;
+    if (e.button > 2 || drag) return;
     // Grab offset: the cursor's position WITHIN the window. clientX/Y are
     // relative to the window's top-left for a frameless top-level page
     // (screenX/Y are absolute screen coords — using them here is what made
@@ -451,28 +466,27 @@
     walkRequest++;
     stopWalk(); // picked up or clicked mid-walk
     drag = {
-      kind: e.button === 2 ? "model" : "window",
+      kind: e.button === 0 ? "window" : "model",
+      button: e.button,
+      does: e.button === 1 || e.shiftKey ? "move" : e.ctrlKey ? "roll" : "rotate",
       x0: e.clientX,
       y0: e.clientY,
       offX: e.clientX,
       offY: e.clientY,
-      // Her framing at grab time (right-drag base).
-      yOffset0: avatar.framing.y,
-      turn0: avatar.framing.turn,
-      axis: null,
+      from: null, // her framing when a right-drag starts
       moved: false,
     };
   });
 
   window.addEventListener("mouseup", (e) => {
-    if (!drag) return;
+    if (!drag || e.button !== drag.button) return;
     const wasDrag = drag.moved;
     const wasModelDrag = drag.kind === "model";
     drag = null;
     lastInteractionAt = performance.now();
     if (wasDrag && wasModelDrag) scheduleSaveFraming();
     if (!wasDrag && e.button === 0) poke();
-    // A right-click (no drag) opens the tray icon's menu; right-drag still moves her.
+    // A right-click (no drag) opens the tray icon's menu; right-drag rotates her.
     if (!wasDrag && e.button === 2) window.pet.showMenu();
   });
 
