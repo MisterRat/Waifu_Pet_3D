@@ -406,9 +406,9 @@
     sad: 0.4, tired: 0.3, crying: 0.3, scared: 0.2,
   };
 
-  /** Is this bone part of an animal tail (and not a ponytail)? */
+  /** Is this bone part of an animal tail (and not a ponytail or the end of a ribbon)? */
   const isTailBone = (name) =>
-    /tail|尻尾|しっぽ|シッポ/i.test(String(name)) && !/hair|pony|twin|side_?tail|pig|髪/i.test(String(name));
+    /tail|尻尾|しっぽ|シッポ/i.test(String(name)) && !/hair|pony|twin|side_?tail|pig|bow|ribbon|coat|dress|skirt|髪|リボン/i.test(String(name));
 
   /** Names of the built-in reactions this model can do. */
   const motionNames = (opts = {}) => [

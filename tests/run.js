@@ -267,7 +267,7 @@ test("poses: spin ends exactly where it began, tail motion needs a tail", () => 
   assert.ok(!Poses.motionNames().includes("tail_wag"));
   assert.ok(Poses.motionNames({ tail: true }).includes("tail_wag"));
   for (const n of ["Tail_0", "J_Sec_FoxTail1", "しっぽ"]) assert.ok(Poses.isTailBone(n), n);
-  for (const n of ["HairTail_L", "PonyTail01", "J_Sec_Twintail", "Spine"]) assert.ok(!Poses.isTailBone(n), n);
+  for (const n of ["HairTail_L", "PonyTail01", "J_Sec_Twintail", "BowTailL_0", "Ribbon_tail", "CoatTail_R", "Spine"]) assert.ok(!Poses.isTailBone(n), n);
 });
 
 // --- settings: per-model overrides ---
