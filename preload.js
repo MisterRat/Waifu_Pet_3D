@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld("pet", {
   // window controls
   moveBy: (dx, dy) => ipcRenderer.send("window:move-by", dx, dy),
   moveTo: (x, y) => ipcRenderer.send("window:move-to", x, y),
+  walkArea: () => ipcRenderer.invoke("window:walk-area"), // pet window: where it is and how wide its screen is
   setScale: (scale) => ipcRenderer.send("window:set-scale", scale),
   setIgnoreMouse: (ignore) => ipcRenderer.send("window:set-ignore-mouse", ignore),
   saveFraming: (framing) => ipcRenderer.send("pet:save-framing", framing),

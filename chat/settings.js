@@ -147,6 +147,7 @@ window.pet
     $("sttAutoSend").checked = s.stt.autoSend !== false;
     $("lookAtMouse").checked = s.pet.lookAtMouse !== false;
     $("idleBehavior").checked = s.pet.idleBehavior !== false;
+    $("wander").checked = s.pet.wander !== false;
     $("proEnabled").checked = s.proactive.enabled !== false;
     $("proGreetings").checked = s.proactive.greetings !== false;
     $("proMin").value = s.proactive.minMinutes;
@@ -270,6 +271,7 @@ function collect() {
       alwaysOnTop: $("alwaysOnTop").checked,
       lookAtMouse: $("lookAtMouse").checked,
       idleBehavior: $("idleBehavior").checked,
+      wander: $("wander").checked,
       tailWagGain: parseFloat($("tailWagGain").value),
     },
     models: {

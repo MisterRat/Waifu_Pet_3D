@@ -48,7 +48,8 @@ models/
 
 - **Motions** are built in (nod, wave, bow, stretch, dance, hop, spin and more) and
   work on every model, because all VRM models share one skeleton. `.vrma` files
-  add to them; one with the same name as a built-in motion replaces it. Idle
+  add to them; one with the same name as a built-in motion replaces it (except
+  walk, sit and stand). Idle
   files replace the built-in idle loops.
 - **Emotions**: the usual VRM expressions (happy, angry, sad, relaxed, surprised)
   are mixed into 16 emotions, each with its own posture. If a model ships its own
@@ -88,6 +89,9 @@ Behaviour (each part has an off switch in Settings):
 - Her eyes and head follow the mouse **only while it is moving**, anywhere on the
   desktop, then she looks at you again. She looks at you while she talks.
 - When idle she shifts her weight, fidgets, glances around and changes mood.
+- Every few minutes she takes a walk along the screen she is on, or sits down for a
+  while. Ask her in chat ("go for a walk", "sit down") or use the right-click menu to
+  have her do it now. Picking her up or clicking her stops a walk.
 - She speaks up now and then, greets you at launch and welcomes you back after a
   long absence (needs the chat server).
 - Replies stream in and she starts speaking sentence by sentence. ⏹ in the chat

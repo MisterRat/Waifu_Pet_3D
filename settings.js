@@ -47,6 +47,7 @@ const DEFAULTS = {
     alwaysOnTop: true,
     lookAtMouse: true, // eyes/head follow the cursor while it moves
     idleBehavior: true, // fidgets, glances and small mood changes when idle
+    wander: true, // walks around and sits down by herself now and then
     tailWagGain: 1.0, // how wide her tail wags, if the model has one (0 = never wags by itself)
     position: null, // { x, y } top-left of the pet window, saved when she is moved; restored at startup
   },

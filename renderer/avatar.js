@@ -4,7 +4,7 @@
 // they look.
 //
 // Each frame the body is built up in layers, later ones on top:
-//   standing pose + idle loop -> idle animation file -> built-in reaction
+//   standing pose + idle loop -> idle animation file -> walking / sitting -> built-in reaction
 //   -> reaction animation file -> posture of her mood -> head turning to look
 "use strict";
 
@@ -14,6 +14,7 @@
   const Poses = window.WaifuPoses;
   const smooth = Poses.smooth;
   const DEG = Math.PI / 180;
+  const SIT_TURN = 55; // degrees
 
   const FOV = 24; // narrow, so she isn't distorted
   const HEADROOM = 1.13; // space around her for raised arms and hops
@@ -30,6 +31,13 @@
       this.info = info;
       this.flags = flags;
       this.framing = { zoom: 1, x: 0, y: 0, turn: 0 };
+      this.turnNow = 0; // degrees she is turned right now (framing, or where she walks)
+      this.walking = 0; // direction: -1 left, 1 right, 0 not walking
+      this.walk = { k: 0, t: 0, dir: 1, rate: 1 };
+      this.sitting = false;
+      this.sit = 0; // 0 standing .. 1 sitting
+      this.legLock = 0;
+      this.onAction = () => {}; // "walk" | "sit" | "stand": pet.js runs these
       this.faces = new Faces.FaceController();
       this.mouth = new Faces.MouthMixer();
       this.blinkAt = -1e9;
@@ -88,6 +96,9 @@
         if (node) this.bones[name] = node;
       }
       this.hipsRest = this.bones.hips.position.clone();
+      const leg = (n) => (this.bones[n] ? -this.bones[n].position.y / this.hipsRest.y : 0);
+      this.legs = { thigh: leg("leftLowerLeg"), shin: leg("leftFoot") };
+      this.legs.ankle = Math.max(0.02, 1 - leg("leftUpperLeg") - this.legs.thigh - this.legs.shin);
       this.exprNames = Object.keys(vrm.expressionManager ? vrm.expressionManager.expressionMap : {});
       this.expr = {}; // VRM preset name -> this model's expression name
       for (const n of ["blink", "blinkLeft", "blinkRight", "aa", "ih", "ou", "ee", "oh", "happy", "relaxed", "sad", "surprised", "angry"]) {
@@ -173,8 +184,30 @@
       const { x, y, zoom } = this.framing;
       c.setViewOffset(w, h, -x * zoom * w, -y * zoom * h, w, h);
       c.updateMatrixWorld(true);
-      this.body.rotation.y = this.framing.turn * DEG;
+      this.steer(0);
       this.pixelsPerMetre = (h / visible) * this.framing.zoom;
+    }
+
+    /** Turn her towards where she walks, and back to how the user turned her. */
+    steer(dt) {
+      const w = this.walk;
+      w.k = Math.min(1, Math.max(0, w.k + (this.walking ? dt : -dt) / 0.45));
+      let turn = this.framing.turn;
+      // She sits side-on, which shows the pose best and keeps short skirts decent.
+      const side = Math.sign(turn) * Math.min(130, Math.max(SIT_TURN, Math.abs(turn))) || SIT_TURN;
+      turn += (side - turn) * smooth(this.sit * 4);
+      this.turnNow = turn + (w.dir * 78 - turn) * smooth(w.k);
+      this.body.rotation.y = this.turnNow * DEG;
+    }
+
+    /** Walk in this direction (-1 / 1), or stop (0). Returns the matching speed in pixels per second. */
+    setWalking(dir, maxSpeed = 340) {
+      this.walking = dir;
+      if (!dir) return 0;
+      this.walk.dir = dir;
+      const speed = Poses.walkSpeed(this.legs) * this.hipsRest.y * this.pixelsPerMetre;
+      this.walk.rate = Math.min(1, maxSpeed / speed); // zoomed in: slower steps, not sliding feet
+      return speed * this.walk.rate;
     }
 
     /** Where her head is, in window pixels. */
@@ -221,6 +254,11 @@
     playMotion(name) {
       const key = Faces.findClosest(this.motionNames(), name);
       if (!key) return false;
+      if (Poses.ACTIONS.includes(key)) {
+        this.onAction(key);
+        return true;
+      }
+      if (this.clips.has(key) || (Poses.MOTIONS[key] && Poses.MOTIONS[key].standing)) this.onAction("stand");
       for (const l of this.clipLayers) if (!l.idle) l.stop = true;
       if (this.reaction) this.oldReaction = { ...this.reaction, k: Poses.envelope(this.reaction.motion, this.reaction.t) };
       this.reaction = null;
@@ -282,11 +320,13 @@
         if (this.bones[bone]) this.bones[bone].quaternion.slerp(this.quat(bone, r, this._q), k);
       }
       for (const [bone, r] of Object.entries(f.add)) {
-        if (this.bones[bone]) this.bones[bone].quaternion.premultiply(this.quat(bone, r, this._q, k));
+        // Walking or sitting, her legs are busy.
+        const share = Poses.isLegBone(bone) ? k * (1 - this.legLock) : k;
+        if (this.bones[bone]) this.bones[bone].quaternion.premultiply(this.quat(bone, r, this._q, share));
       }
       // A turn is a whole circle, so it is not scaled by the fade.
       if (f.turn) this.bones.hips.quaternion.premultiply(this.quat("hips", [0, f.turn, 0], this._q));
-      const s = this.hipsRest.y * k;
+      const s = this.hipsRest.y * k * (1 - this.legLock);
       this.bones.hips.position.x += f.hips[0] * s * this.flip;
       this.bones.hips.position.y += f.hips[1] * s;
       this.bones.hips.position.z += f.hips[2] * s * this.flip;
@@ -295,7 +335,49 @@
       if (f.tail) this.tailBoost = Math.max(this.tailBoost, 1 + (f.tail - 1) * k);
     }
 
+    /** Walking or sitting: replaces what the legs were doing, k = how much. */
+    applyStance(f, k) {
+      if (k <= 0) return;
+      for (const [bone, r] of Object.entries(f.abs)) {
+        if (this.bones[bone]) this.bones[bone].quaternion.slerp(this.quat(bone, r, this._q), k);
+      }
+      this._v.copy(this.hipsRest);
+      this._v.y += f.hips[1] * this.hipsRest.y;
+      this.bones.hips.position.lerp(this._v, k);
+      this.gazeWeight *= 1 - (1 - f.gaze) * k;
+      this.legLock = Math.max(this.legLock, k);
+    }
+
+    /** Hair and clothes must not fly up while she sits down, and clothes hang down while she sits. */
+    settleCloth() {
+      const manager = this.vrm.springBoneManager;
+      if (!manager) return;
+      if (!this.cloth) {
+        const tail = new Set(this.tail.map((t) => t.joint));
+        this.cloth = [...manager.joints]
+          .filter((j) => !tail.has(j))
+          .map((joint) => ({
+            joint,
+            stiffness: joint.settings.stiffness,
+            gravity: joint.settings.gravityDir.clone().multiplyScalar(joint.settings.gravityPower),
+            hangs: /skirt|dress|cloth|coat|tops/i.test(joint.bone.name),
+          }));
+      }
+      const calm = Math.min(1, this.sit * 5);
+      if (!calm && !this.clothCalm) return;
+      this.clothCalm = calm;
+      for (const c of this.cloth) {
+        c.joint.settings.stiffness = c.stiffness * (1 + 4 * calm * (1 - this.sit * this.sit));
+        this._v.copy(c.gravity);
+        this._v.y -= (c.hangs ? 0.8 : 0.4) * calm;
+        const len = this._v.length();
+        c.joint.settings.gravityPower = len;
+        if (len > 1e-6) c.joint.settings.gravityDir.copy(this._v).divideScalar(len);
+      }
+    }
+
     applyPose(dt) {
+      this.legLock = 0;
       const B = this.bones;
       this.faceExtra = {};
       this.gazeWeight = 1;
@@ -320,6 +402,12 @@
       this.addFrame(Poses.IDLES[cur.name](cur.t), cur.from ? smooth(cur.k) : 1);
 
       this.applyClips(dt, true);
+
+      this.sit = Math.min(1, Math.max(0, this.sit + (this.sitting ? dt : -dt) / 2));
+      const down = smooth((this.sit - 0.15) / 0.85); // turns first
+      this.applyStance(Poses.sitFrame(down, this.legs), smooth(this.sit * 5));
+      this.walk.t = this.walk.k > 0 ? this.walk.t + dt * this.walk.rate : 0;
+      this.applyStance(Poses.walkFrame(this.walk.t, this.legs), smooth(this.walk.k));
 
       // Built-in reactions.
       const old = this.oldReaction;
@@ -373,7 +461,7 @@
       const face = this.look || { x: 0, y: 0 };
       // Direction to look in, seen from the camera, then relative to how she is turned.
       const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
-      let yaw = wrap(Math.atan2(face.x * 1.1, 1) - this.framing.turn * DEG);
+      let yaw = wrap(Math.atan2(face.x * 1.1, 1) - this.turnNow * DEG);
       let pitch = -face.y * 0.55;
       const reachable = Math.abs(yaw) < 1.7;
       if (!reachable) yaw = pitch = 0; // turned away: she looks where she is facing
@@ -387,7 +475,7 @@
         if (this.bones[bone]) this.bones[bone].quaternion.premultiply(this.quat(bone, [hp * share, hy * share, 0], this._q));
       }
       // The eyes look at a point a little in front of her.
-      const world = (reachable ? yaw : 0) * this.gazeWeight + this.framing.turn * DEG;
+      const world = (reachable ? yaw : 0) * this.gazeWeight + this.turnNow * DEG;
       const p = pitch * this.gazeWeight;
       this.bones.head.getWorldPosition(this._v2);
       this.lookGoal = (this.lookGoal || new K.Vector3()).set(Math.sin(world) * Math.cos(p), -Math.sin(p), Math.cos(world) * Math.cos(p));
@@ -491,7 +579,7 @@
       this.tailSpeed += (want - this.tailSpeed) * Math.min(1, dt * 3);
       this.tailPhase += dt * this.tailSpeed;
       const gain = Math.max(0, this.tailGain) * (0.6 + 0.4 * Math.min(2.5, this.tailBoost));
-      const yaw = this.framing.turn * DEG;
+      const yaw = this.turnNow * DEG;
       for (const s of this.tail) {
         const a = Math.sin(this.tailPhase - s.depth * 0.45) * gain;
         if (s.joint) {
@@ -510,11 +598,13 @@
 
     update(dt) {
       const now = performance.now();
+      this.steer(dt);
       if (!this.flags.nomotion) {
         this.applyPose(dt);
         this.applyFace(now, dt);
         this.applyLook(dt);
         this.applyTail(dt);
+        this.settleCloth();
       }
       this.vrm.update(dt);
       this.renderer.render(this.scene, this.camera);

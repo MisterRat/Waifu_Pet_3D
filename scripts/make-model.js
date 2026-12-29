@@ -342,7 +342,8 @@ ring(16, stops([
   { y: 0.49, rx: 0.07, rz: 0.057 }, { y: 0.435, rx: 0.06, rz: 0.05 }, { y: 0.415, rx: 0.062, rz: 0.052 },
 ]), "dress", torsoWeight);
 const skirtWeight = (y, a) => {
-  const k = clamp01((0.36 - y) / 0.12) * 0.45;
+  // The front follows the thighs more, so it lies over them when she sits.
+  const k = clamp01((0.36 - y) / 0.12) * (0.45 + 0.16 * Math.max(0, Math.cos(a)));
   const l = clamp01(0.5 + Math.sin(a) * 1.5);
   return { "h:hips": 1 - k, "h:leftUpperLeg": k * l, "h:rightUpperLeg": k * (1 - l) };
 };

@@ -226,6 +226,31 @@ test("poses: every idle loop and reaction gives valid VRM poses for its whole le
   for (const b of Object.keys(Poses.REST)) assert.ok(VRM_BONES.has(b), b);
 });
 
+test("poses: walking and sitting stay on the ground for any leg proportions", () => {
+  for (const body of [undefined, { thigh: 0.39, shin: 0.4, ankle: 0.125 }, { thigh: 0.5, shin: 0.45, ankle: 0.05 }]) {
+    const b = body || { thigh: 0.46, shin: 0.42, ankle: 0.09 };
+    const full = b.thigh + b.shin;
+    const ankleDrop = (f, side) => {
+      const thigh = f.abs[side + "UpperLeg"][0];
+      return b.thigh * Math.cos(thigh) + b.shin * Math.cos(thigh + f.abs[side + "LowerLeg"][0]);
+    };
+    for (let t = 0; t < 3; t += 0.04) {
+      const f = Poses.walkFrame(t, body);
+      checkFrame(f, "walk");
+      const lowest = Math.max(ankleDrop(f, "left"), ankleDrop(f, "right"));
+      assert.ok(Math.abs(full + f.hips[1] - lowest) < 1e-9, "one foot is always on the ground");
+    }
+    for (let s = 0; s <= 1.0001; s += 0.05) {
+      const f = Poses.sitFrame(Math.min(1, s), body);
+      const hip = full + b.ankle + f.hips[1];
+      assert.ok(hip - ankleDrop(f, "left") > 0 && hip - b.thigh * Math.cos(f.abs.leftUpperLeg[0]) > 0, "nothing sinks into the ground");
+    }
+    assert.ok(Math.abs(Poses.sitFrame(0, body).hips[1]) < 1e-9, "starts standing");
+    assert.ok(Poses.walkSpeed(body) > 0.5 && Poses.walkSpeed(body) < 2);
+  }
+  for (const n of Poses.ACTIONS) assert.ok(Poses.motionNames().includes(n));
+});
+
 test("poses: spin ends exactly where it began, tail motion needs a tail", () => {
   const spin = Poses.MOTIONS.spin;
   assert.ok(Math.abs(spin.frame(spin.duration).turn - Math.PI * 2) < 1e-9);

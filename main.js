@@ -505,6 +505,11 @@ function buildTray() {
   }
 }
 
+/** Menu: have her do something now. */
+function playOnPet(name) {
+  if (petWin && !petWin.isDestroyed()) petWin.webContents.send("pet:play", { kind: "motion", name });
+}
+
 function makeTrayMenu() {
   const sizeMenu = Menu.buildFromTemplate(
     [0.5, 0.75, 1.0, 1.25, 1.5].map((s) => ({
@@ -528,6 +533,10 @@ function makeTrayMenu() {
   const menu = Menu.buildFromTemplate([
     { label: "Show / Hide", click: () => togglePet() },
     { label: "Chat", click: () => createChatWindow() },
+    { label: "Walk Across the Screen", click: () => playOnPet("walk") },
+    { label: "Sit Down", click: () => playOnPet("sit") },
+    { label: "Stand Up", click: () => playOnPet("stand") },
+    { type: "separator" },
     { label: "Model", submenu: modelMenu },
     { label: "Size", submenu: sizeMenu },
     {
@@ -709,6 +718,14 @@ function registerWindowIpc() {
   ipcMain.on("window:move-to", (e, x, y) => {
     if (!fromPet(e) || !finite(x, y)) return;
     placePet(x, y);
+  });
+
+  // Where the pet window is and the usable part of the screen it is on, for walking.
+  ipcMain.handle("window:walk-area", (e) => {
+    if (!fromPet(e)) return null;
+    const b = petWin.getBounds();
+    const { workArea } = screen.getDisplayNearestPoint({ x: Math.round(b.x + b.width / 2), y: Math.round(b.y + b.height / 2) });
+    return { x: b.x, y: b.y, width: b.width, height: b.height, area: { x: workArea.x, width: workArea.width } };
   });
 
   // The pet window reports how the user framed the model (mouse-wheel zoom /

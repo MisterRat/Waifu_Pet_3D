@@ -248,7 +248,7 @@
       f.face = { relaxed: 0.3 };
       return f;
     } },
-    jiggle_dance: { duration: 4.8, frame: (t) => {
+    jiggle_dance: { duration: 4.8, standing: true, frame: (t) => {
       const f = frame();
       const w = t * TAU * 1.05;
       shift(f, 0.05 * sin(w), 0.075 * sin(w));
@@ -264,7 +264,7 @@
       f.face = { happy: 1 };
       return f;
     } },
-    hop: { duration: 1.5, ease: 0.12, frame: (t) => {
+    hop: { duration: 1.5, standing: true, ease: 0.12, frame: (t) => {
       const f = frame();
       // crouch, up in the air, land with a small crouch
       const air = t > 0.4 && t < 0.9 ? sin(((t - 0.4) / 0.5) * PI) : 0;
@@ -276,7 +276,7 @@
       f.face = { happy: 1 };
       return f;
     } },
-    spin: { duration: 2, ease: 0.25, frame: (t) => {
+    spin: { duration: 2, standing: true, ease: 0.25, frame: (t) => {
       const f = frame();
       f.gaze = 0;
       f.turn = TAU * smooth((t - 0.2) / 1.5); // a whole turn, so it ends where it began
@@ -295,6 +295,70 @@
       return f;
     } },
   };
+
+  // --- Whole-body actions: walking across the desktop, sitting down, standing up.
+  // They last until something ends them, so the pet window runs them. The frames
+  // here say where every leg bone goes and keep the feet or knees on the ground.
+  // `body` holds this model's leg lengths as fractions of its hip height.
+  const ACTIONS = ["walk", "sit", "stand"];
+  const STRIDE = 0.3; // how far each thigh swings, radians
+  const WALK_CYCLE = 1.15; // seconds for two steps
+  const DEFAULT_BODY = { thigh: 0.46, shin: 0.42, ankle: 0.09 };
+
+  /** Walking speed that matches the steps, in hip heights per second. */
+  const walkSpeed = (body = DEFAULT_BODY) => (4 * Math.sin(STRIDE) * (body.thigh + body.shin)) / WALK_CYCLE;
+
+  /** Walking on the spot; `t` = seconds of walking. */
+  function walkFrame(t, body = DEFAULT_BODY) {
+    const f = frame();
+    f.gaze = 0.25;
+    const cycle = t / WALK_CYCLE;
+    let reach = 0;
+    ["left", "right"].forEach((side, i) => {
+      const p = (((cycle + i / 2) % 1) + 1) % 1;
+      // First half: foot on the ground, moving back evenly. Second half: swings forward.
+      const thigh = p < 0.5 ? STRIDE * (4 * p - 1) : STRIDE * (1 - 2 * smooth(p * 2 - 1));
+      const knee = 0.06 + (p < 0.5 ? 0 : 0.75 * sin((p * 2 - 1) * PI));
+      f.abs[side + "UpperLeg"] = [thigh, 0, 0];
+      f.abs[side + "LowerLeg"] = [knee, 0, 0];
+      f.abs[side + "Foot"] = [-(thigh + knee) * 0.7, 0, 0];
+      reach = max(reach, body.thigh * cos(thigh) + body.shin * cos(thigh + knee));
+      const arm = [0, -0.06 - thigh * 0.95, -1.27]; // swings against the leg
+      const elbow = [0, -0.4 - 0.25 * thigh, 0];
+      f.abs[side + "UpperArm"] = i ? mirror(arm) : arm;
+      f.abs[side + "LowerArm"] = i ? mirror(elbow) : elbow;
+    });
+    f.hips[1] = reach - body.thigh - body.shin;
+    const s = sin(cycle * TAU);
+    f.abs.hips = [0, 0.07 * s, 0];
+    f.abs.spine = [0.04, -0.09 * s, 0];
+    return f;
+  }
+
+  /** Kneeling down to sit on her heels; s = 0 standing .. 1 sitting. */
+  function sitFrame(s, body = DEFAULT_BODY) {
+    const f = frame();
+    const thigh = 1.3 * s; // forward
+    const shin = 1.5 * s; // back, from vertical
+    const both2 = (bone, v) => (f.abs["left" + bone] = f.abs["right" + bone] = v);
+    f.abs.leftUpperLeg = [-thigh, 0.1 * s, 0]; // knees together
+    f.abs.rightUpperLeg = mirror(f.abs.leftUpperLeg);
+    both2("LowerLeg", [thigh + shin, 0, 0]);
+    both2("Foot", [-shin + 2.6 * s * s, 0, 0]); // flat, then toes pointing back
+    const knee = body.thigh * cos(thigh);
+    const clear = body.ankle * (1 - 0.35 * s); // foot or shin under the joint
+    f.hips[1] = max(knee + clear, knee + body.shin * cos(shin) + clear) - (body.thigh + body.shin + body.ankle);
+    const lean = 0.35 * sin(PI * s); // leans forward on the way down and up
+    f.abs.hips = [0, 0, 0];
+    f.abs.spine = [lean + 0.03 * s, 0, 0];
+    // Hands together in her lap
+    both(f.abs, "UpperArm", [0.75 * s, -0.06 - 0.2 * s, -1.24 - 0.06 * s]);
+    both(f.abs, "LowerArm", [0, -0.28 - 0.42 * s, 0]);
+    return f;
+  }
+
+  /** Is this bone moved by walking and sitting (so reactions must leave it alone then)? */
+  const isLegBone = (bone) => bone === "hips" || /(Leg|Foot|Toes)$/.test(bone);
 
   /** How far a reaction has eased in (0..1) at time t. */
   function envelope(motion, t) {
@@ -334,9 +398,12 @@
     /tail|尻尾|しっぽ|シッポ/i.test(String(name)) && !/hair|pony|twin|side_?tail|pig|髪/i.test(String(name));
 
   /** Names of the built-in reactions this model can do. */
-  const motionNames = (opts = {}) => Object.keys(MOTIONS).filter((n) => opts.tail || !MOTIONS[n].needsTail);
+  const motionNames = (opts = {}) => [
+    ...Object.keys(MOTIONS).filter((n) => opts.tail || !MOTIONS[n].needsTail),
+    ...ACTIONS,
+  ];
 
   const isArmBone = (bone) => /(UpperArm|LowerArm|Hand|Proximal|Intermediate|Distal|Metacarpal)$/.test(bone);
 
-  return { REST, IDLES, MOTIONS, MOODS, TAIL_SPEED, envelope, isTailBone, isArmBone, motionNames, smooth };
+  return { ACTIONS, walkSpeed, walkFrame, sitFrame, isLegBone, REST, IDLES, MOTIONS, MOODS, TAIL_SPEED, envelope, isTailBone, isArmBone, motionNames, smooth };
 });

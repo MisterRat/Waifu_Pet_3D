@@ -127,6 +127,7 @@
   const FIDGETS = ["stretch", "check_nails", "curious_glance", "sigh_tilt", "tilt", "tail_wag", "wink", "jiggle_dance", "hop"];
   const MILD_MOODS = ["happy", "thinking", "tired", "smirk", "surprised", "confused", "excited"];
   const motionNames = avatar.motionNames();
+  const gestures = motionNames.filter((n) => !WaifuPoses.ACTIONS.includes(n));
   const fidgetPool = [...FIDGETS.filter((n) => motionNames.includes(n)), ...info.motionFiles.map((f) => f.name)];
   const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
 
@@ -134,23 +135,111 @@
   let glance = null; // { x, y, until }
   let lastInteractionAt = performance.now(); // click / drag / chat line
 
+  function canIdle() {
+    const now = performance.now();
+    return (cfg.pet || {}).idleBehavior !== false && !isTalking(now) && !drag && !trip && now - lastInteractionAt > 8000 && !avatar.busy();
+  }
   const idle = new WaifuIdle.IdleScheduler({
     expressionNames: MILD_MOODS.filter((n) => info.faces[n]),
     minExprMs: 60000,
     maxExprMs: 150000,
-    canIdle: () => {
-      const now = performance.now();
-      return (cfg.pet || {}).idleBehavior !== false && !isTalking(now) && !drag && now - lastInteractionAt > 8000 && !avatar.busy();
-    },
+    canIdle,
     onBlink: () => avatar.blink(),
     onExpression: (name) => avatar.playFace(name),
-    onFidget: () => avatar.playMotion(pick(fidgetPool)),
+    onFidget: () => {
+      // Sitting, she only fidgets in ways that don't need her legs.
+      const pool = avatar.sitting ? ["curious_glance", "sigh_tilt", "tilt", "check_nails", "wink"] : fidgetPool;
+      avatar.playMotion(pick(pool));
+    },
     onGlance: () => {
       const dir = Math.random() < 0.5 ? -1 : 1;
       glance = { x: dir * (0.25 + Math.random() * 0.45), y: (Math.random() - 0.4) * 0.5, until: performance.now() + 700 + Math.random() * 900 };
     },
   });
   if (!noMotion && !noIdle) idle.start();
+
+  // --- Walking and sitting ---
+  // Walking moves the whole window along the bottom of whatever screen she is on,
+  // at the speed of her steps. Asked to walk, she crosses to the far side; by
+  // herself she strolls a random distance. Sitting lasts until she is told to
+  // stand, walks or dances; if it was her own idea she gets up after a while.
+  let trip = null; // { x, y, target, dir, moved }
+  let standAt = Infinity;
+  let nextWanderAt = performance.now() + wanderGap();
+  function wanderGap() {
+    return (2 + Math.random() * 3) * 60000;
+  }
+
+  avatar.onAction = (action) => {
+    if (action === "walk") startWalk(false);
+    else if (action === "sit") sitDown(Infinity);
+    else {
+      stopWalk();
+      standUp();
+    }
+  };
+  function sitDown(until) {
+    stopWalk();
+    avatar.sitting = true;
+    standAt = until;
+  }
+  function standUp() {
+    avatar.sitting = false;
+    standAt = Infinity;
+  }
+  function stopWalk() {
+    trip = null;
+    avatar.setWalking(0);
+  }
+
+  let walkRequest = 0;
+  async function startWalk(stroll) {
+    const request = ++walkRequest;
+    standUp();
+    const w = await window.pet.walkArea();
+    if (!w || drag || request !== walkRequest) return;
+    // Keep her body on the screen: how far the window's left edge may go.
+    const s = avatar.pixelsPerMetre;
+    const centre = w.width / 2 + avatar.framing.x * avatar.framing.zoom * w.width;
+    const half = Math.min(avatar.halfWidth * s, w.width / 2);
+    const lo = w.area.x + half - centre;
+    const hi = w.area.x + w.area.width - half - centre;
+    if (hi - lo < 120) return; // no room
+    let target = w.x - lo > hi - w.x ? lo : hi;
+    if (stroll) {
+      target = lo + Math.random() * (hi - lo);
+      if (Math.abs(target - w.x) < 200) target = w.x + (w.x - lo > hi - w.x ? -200 : 200);
+      target = Math.min(hi, Math.max(lo, target));
+    }
+    trip = { x: w.x, y: w.y, target, dir: target < w.x ? -1 : 1, sent: Math.round(w.x) };
+  }
+
+  function updateMoves(now, dt) {
+    if (now > standAt && !isTalking(now)) standUp();
+    if (now > nextWanderAt) {
+      nextWanderAt = now + wanderGap();
+      if ((cfg.pet || {}).wander !== false && !noMotion && !noIdle && !trip && !avatar.sitting && canIdle()) {
+        if (Math.random() < 0.6) startWalk(true);
+        else sitDown(now + (1 + Math.random() * 2) * 60000);
+      }
+    }
+    if (!trip || avatar.sit > 0.05) return; // gets up first
+    const speed = avatar.setWalking(trip.dir);
+    if (avatar.walk.k < 1) return; // turns first
+    const left = Math.abs(trip.target - trip.x);
+    trip.x += trip.dir * Math.min(left, speed * dt);
+    const x = Math.round(trip.x);
+    if (x !== trip.sent) {
+      window.pet.moveTo(x, Math.round(trip.y));
+      if (mouse) {
+        // The cursor stayed where it was while the window moved.
+        mouse = { x: mouse.x - (x - trip.sent), y: mouse.y };
+        mouseDirty = true;
+      }
+      trip.sent = x;
+    }
+    if (left < 1) stopWalk();
+  }
 
   // --- Frame loop ---
   // Frame-rate cap (0 = unlimited) and "stop drawing while hidden". Applied at
@@ -161,7 +250,8 @@
   let failures = 0;
   function onFrame(t) {
     rafId = requestAnimationFrame(onFrame);
-    const maxFps = Number((cfg.perf || {}).maxFps) || 0;
+    let maxFps = Number((cfg.perf || {}).maxFps) || 0;
+    if (trip && maxFps >= 30) maxFps = Math.max(maxFps, 60); // the window glides smoothly while she walks
     const elapsed = t - lastFrameAt;
     if (maxFps > 0 && elapsed < 1000 / maxFps - 2) return;
     lastFrameAt = t;
@@ -169,6 +259,7 @@
     const dt = Math.min(0.1, Math.max(0, elapsed / 1000));
     const now = performance.now();
     if (!noMotion && !noIdle) idle.tick();
+    updateMoves(now, dt);
     updateGaze(now);
     avatar.lip = lipSync.update(Math.max(0.001, dt));
     try {
@@ -278,7 +369,7 @@
     lastInteractionAt = performance.now();
     // Click: she smiles and may play a random motion.
     avatar.playFace("happy");
-    if (Math.random() < 0.5) avatar.playMotion(pick(motionNames));
+    if (Math.random() < 0.5) avatar.playMotion(pick(gestures));
   }
 
   // Settings → Test page: play exactly what was clicked, the same way a chat tag would.
@@ -357,6 +448,8 @@
     // the window teleport to (0,0) on drag). Keeping this point under the
     // cursor means the window top-left = screenX - clientX.
     lastInteractionAt = performance.now();
+    walkRequest++;
+    stopWalk(); // picked up or clicked mid-walk
     drag = {
       kind: e.button === 2 ? "model" : "window",
       x0: e.clientX,
