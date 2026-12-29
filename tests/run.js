@@ -576,6 +576,8 @@ test("clothes: pieces come off and on, and what covers the same part makes way",
   assert.strictEqual(Clothes.worn(pieces, { Dress: "no" }).Dress, true, "a damaged setting is ignored");
   assert.strictEqual(Clothes.piece("Hat", {}), null);
   assert.strictEqual(Clothes.piece("Hat", { clothing: { covers: ["head"] } }).on, true);
+  assert.deepStrictEqual(Clothes.piece("Boots", { clothing: { covers: ["feet"], heel: { pitch: 0.5, lift: 0.04 } } }).heel, { pitch: 0.5, lift: 0.04 });
+  assert.strictEqual(Clothes.piece("Boots", { clothing: { covers: ["feet"], heel: { pitch: "high" } } }).heel, undefined);
 });
 
 test("server: /models/ is served from the model roots, nothing else leaks", () =>

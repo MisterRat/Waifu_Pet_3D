@@ -346,7 +346,7 @@
       }
       f.abs[side + "UpperLeg"] = [thigh, 0, 0];
       f.abs[side + "LowerLeg"] = [knee, 0, 0];
-      f.abs[side + "Foot"] = [-(thigh + knee) * 0.7, 0, 0];
+      f.abs[side + "Foot"] = [-(thigh + knee) * 0.85, 0, 0];
       // The arm swings from the shoulder, against the leg; the forearm follows a
       // little later and the hand trails behind it.
       const swing = (late) => cos((p - late) * TAU); // 1 = arm back, -1 = forward

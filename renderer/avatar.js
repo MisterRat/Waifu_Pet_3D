@@ -115,6 +115,9 @@
       });
       this.wear();
 
+      // Her feet on the ground in the highest heels she has, whatever she wears now
+      const high = this.clothes.map((c) => c.heel).filter(Boolean).sort((p, q) => q.lift - p.lift)[0];
+      this.heel = high ? { ...high } : { pitch: 0, lift: 0 };
       // Measure her standing, then settle hair and clothes before the first frame.
       this.applyPose(0);
       vrm.update(0);
@@ -123,6 +126,10 @@
       this.bottom = box.min.y;
       this.height = Math.max(0.1, box.max.y - box.min.y);
       this.halfWidth = Math.max(box.max.x, -box.min.x, this.height * 0.2);
+      this.heel = this.wantedHeel();
+      this.applyPose(0);
+      vrm.update(0);
+      vrm.scene.updateMatrixWorld(true);
       this.collisions = this.flags.nocollide ? null : new window.WaifuCollisions.Collisions(this);
       if (vrm.springBoneManager) vrm.springBoneManager.reset();
       for (let i = 0; i < 45; i++) vrm.update(1 / 60);
@@ -479,6 +486,31 @@
       }
 
       this.applyClips(dt, false);
+      this.applyHeel(dt, down);
+    }
+
+    /** Heels of the shoes she wears now. */
+    wantedHeel() {
+      const worn = this.clothes.find((c) => c.heel && c.object.visible);
+      return worn ? { ...worn.heel } : { pitch: 0, lift: 0 };
+    }
+
+    /** In heels she stands on her toes; kneeling, only her feet stay in that shape. */
+    applyHeel(dt, down) {
+      const h = this.heel;
+      if (dt > 0) {
+        const to = this.wantedHeel();
+        const k = 1 - Math.exp(-dt * 9);
+        h.pitch += (to.pitch - h.pitch) * k;
+        h.lift += (to.lift - h.lift) * k;
+      }
+      if (Math.abs(h.pitch) < 1e-4) return;
+      this.bones.hips.position.y += h.lift * (1 - down);
+      for (const side of ["left", "right"]) {
+        for (const [bone, sign] of [["Foot", 1], ["Toes", -1]]) {
+          if (this.bones[side + bone]) this.bones[side + bone].quaternion.multiply(this.quat(side + bone, [sign * h.pitch, 0, 0], this._q));
+        }
+      }
     }
 
     /** Layer the playing animation files (idle ones or reactions) on the bones. */

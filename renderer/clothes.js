@@ -1,6 +1,7 @@
 // Clothes of models whose clothes are separate pieces. Such a model marks each
 // piece in its file (extras.clothing of a node): the parts of the body it
-// covers and whether she wears it to begin with.
+// covers and whether she wears it to begin with. Shoes with a heel also say how
+// far they tip her foot (heel.pitch, radians) and raise her (heel.lift, metres).
 // Pure logic. UMD: browser global WaifuClothes + Node module.
 
 (function (root, factory) {
@@ -13,7 +14,10 @@
   function piece(name, extras) {
     const c = extras && extras.clothing;
     if (!name || !c || typeof c !== "object") return null;
-    return { name: String(name), covers: Array.isArray(c.covers) ? c.covers.map(String) : [], on: c.on !== false };
+    const out = { name: String(name), covers: Array.isArray(c.covers) ? c.covers.map(String) : [], on: c.on !== false };
+    const heel = c.heel;
+    if (heel && Number.isFinite(heel.pitch) && Number.isFinite(heel.lift)) out.heel = { pitch: heel.pitch, lift: heel.lift };
+    return out;
   }
 
   /** What she wears: the saved choice for each piece, otherwise the model's own. */

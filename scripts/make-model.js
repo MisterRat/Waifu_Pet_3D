@@ -79,8 +79,8 @@ for (const [side, s] of [["left", 1], ["right", -1]]) {
   BONES[`ThighAim${side}`] = [b("UpperLeg"), x, y - 0.3, z];
   BONES[`ThighHold${side}`] = ["h:hips", x, y, z];
   FOLLOW[`ThighHold${side}`] = { source: `ThighAim${side}`, weight: 1, kind: "aim", axis: "NegativeY" };
-  BONES[`Bust${side}`] = ["h:chest", 0.05 * s, 1.212, 0.02];
-  BONES[`Bust${side}_1`] = [`Bust${side}`, 0.06 * s, 1.196, 0.112];
+  BONES[`Bust${side}`] = ["h:chest", 0.052 * s, 1.212, 0.02];
+  BONES[`Bust${side}_1`] = [`Bust${side}`, 0.066 * s, 1.192, 0.13];
 }
 /** A chain of bones along points; returns their names. */
 function chain(name, parent, pts) {
@@ -620,7 +620,7 @@ const torsoForm = blend(0.035,
     [0.985, 0.123, 0.083, -0.002], [1.045, 0.105, 0.072, 0.003], [1.1, 0.109, 0.076, 0.004], [1.16, 0.119, 0.083, 0.001],
     [1.22, 0.127, 0.086, -0.004], [1.275, 0.126, 0.08, -0.01], [1.32, 0.106, 0.063, -0.014], [1.355, 0.07, 0.049, -0.014], [1.385, 0.046, 0.045, -0.012],
   ]),
-  twin(ball([0.056, 1.198, 0.058], [0.06, 0.057, 0.053])), // bust
+  twin(ball([0.0625, 1.193, 0.064], [0.071, 0.069, 0.071])), // bust
   twin(ball([0.068, 0.868, -0.057], [0.077, 0.07, 0.06])), // seat
 );
 /** Muscles and bones that show through, then the furrows between them. */
@@ -766,7 +766,7 @@ function bodyWeight([x, y, z]) {
   move(b("LowerArm"), `ForearmRoll${side}`, rise(ax, 0.46, 0.61));
   if (y < 1) move(b("UpperLeg"), `ThighHold${side}`, rise(y, 0.6, 0.84));
   else {
-    const soft = 0.8 * Math.exp(-(((ax - 0.058) / 0.045) ** 2 + ((y - 1.193) / 0.045) ** 2)) * rise(z, 0.03, 0.085);
+    const soft = 0.8 * Math.exp(-(((ax - 0.064) / 0.053) ** 2 + ((y - 1.19) / 0.054) ** 2)) * rise(z, 0.03, 0.085);
     for (const bone of ["h:chest", "h:spine"]) move(bone, `Bust${side}`, soft);
   }
   return w;
@@ -795,7 +795,7 @@ const beyond = (r) => (x) => r - Math.abs(x);
 const without = (c, r) => (x, y, z) => -ball(c, r)(x, y, z);
 const mirrored = ([[x0, y0, z0], [x1, y1, z1]]) => [[-x1, y0, z0], [-x0, y1, z1]];
 
-surface("Body", "skin", cut(body, within(0.62), above(0.11)), [[-0.63, 0.1, -0.15], [0.63, 1.51, 0.15]], 0.0132, { open: true });
+surface("Body", "skin", cut(body, within(0.62), above(0.11)), [[-0.63, 0.1, -0.15], [0.63, 1.51, 0.17]], 0.0141, { open: true });
 for (const box of [[[0.6, 1.27, -0.06], [0.82, 1.35, 0.1]], [[0.02, -0.01, -0.085], [0.14, 0.13, 0.17]]]) {
   const isHand = box[0][1] > 1;
   for (const b of [box, mirrored(box)]) surface("Body", "skin", isHand ? cut(body, beyond(0.614)) : cut(body, below(0.116)), b, isHand ? 0.005 : 0.006, { open: true });
@@ -811,19 +811,22 @@ for (const box of [[[0.6, 1.27, -0.06], [0.82, 1.35, 0.1]], [[0.02, -0.01, -0.08
   const bralette = (x, y, z) => {
     const ax = Math.abs(x);
     const front = rise(z, -0.045, 0.045);
-    const top = lerp(1.185, 1.228 + 0.027 * Math.exp(-(((ax - 0.062) / 0.034) ** 2)) - 0.03 * rise(ax, 0.095, 0.14), front);
-    return within2(1.132 - y, y - top, ax - 0.16);
+    const top = lerp(1.185, 1.228 + 0.03 * Math.exp(-(((ax - 0.066) / 0.038) ** 2)) - 0.03 * rise(ax, 0.095, 0.14), front);
+    return within2(1.12 - y, y - top, ax - 0.16);
   };
   const briefs = (x, y, z) => {
     const side = rise(Math.abs(x), 0.045, 0.15);
     return within2(0.77 + side * lerp(0.07, 0.1, rise(z, -0.03, 0.03)) - y, y - 0.952);
   };
-  surface("Body", "base", cut(grown(0.0028), even(bralette)), [[-0.17, 1.12, -0.13], [0.17, 1.38, 0.15]], 0.0088, { open: true });
+  // The cloth bridges the hollow in the middle
+  const hollow = Solid.onSurface(body, [0, 1.185, 0.13])[2];
+  const bridged = blend(0.012, body, ball([0, 1.185, hollow - 0.006], [0.026, 0.075, 0.012]));
+  surface("Body", "base", cut(grown(0.0028, bridged), even(bralette)), [[-0.17, 1.11, -0.13], [0.17, 1.38, 0.17]], 0.0074, { open: true });
   surface("Body", "base", cut(grown(0.0028), even(briefs)), [[-0.2, 0.75, -0.16], [0.2, 0.97, 0.13]], 0.0098, { open: true });
-  // Straps over her shoulders
+  // Straps over her shoulders, wide enough apart to stay under a neckline
   for (const s of [1, -1]) {
-    const row = [[1.24, 0.1], [1.27, 0.09], [1.3, 0.07], [1.325, 0.05], [1.36, 0.02], [1.37, -0.01], [1.35, -0.05], [1.31, -0.08], [1.26, -0.1], [1.21, -0.11], [1.175, -0.11]]
-      .map(([y, z]) => Solid.onSurface(body, [0.064 * s, y, z], 6));
+    const row = [[1.24, 0.13, 0.07], [1.27, 0.1, 0.076], [1.3, 0.07, 0.083], [1.325, 0.05, 0.091], [1.36, 0.02, 0.099], [1.37, -0.01, 0.101], [1.35, -0.05, 0.099], [1.31, -0.08, 0.092], [1.26, -0.1, 0.082], [1.21, -0.11, 0.073], [1.175, -0.11, 0.068]]
+      .map(([y, z, x]) => Solid.onSurface(body, [x * s, y, z], 6));
     grid("Body", "base", 28, 3, (u, v) => {
       const c = curve(row, u);
       const p = Solid.onSurface(body, [c[0] + lerp(-0.0065, 0.0065, v), c[1], c[2]], 4);
@@ -840,7 +843,7 @@ const CLOTHES = {
   "T-shirt": { covers: ["top"], on: false },
   Leggings: { covers: ["bottom"], on: false },
   Socks: { covers: ["calves"], on: true },
-  Boots: { covers: ["feet"], on: true },
+  Boots: { covers: ["feet"], on: true, heel: { pitch: 0.55, lift: 0.0445 } },
   "Lace collar": { covers: ["throat"], on: true },
   Choker: { covers: ["throat"], on: false },
   Earring: { covers: ["ear"], on: true },
@@ -901,7 +904,7 @@ const shirtForm = (() => {
   const f = loose(0.07, 0.011);
   return (x, y, z) => f(x, y, z) - 0.009 * rise(Math.abs(x), 0.19, 0.3) - 0.008 * rise(-y, -1.08, -0.955) * (Math.abs(x) < 0.2 ? 1 : 0);
 })();
-surface("T-shirt", "shirt", cut(shirtForm, above(0.955), within(0.3), neckline(0.082, 0.085)), [[-0.32, 0.93, -0.16], [0.32, 1.42, 0.17]], 0.0095, { weigh: shirtWeight });
+surface("T-shirt", "shirt", cut(shirtForm, above(0.955), within(0.3), neckline(0.082, 0.085)), [[-0.32, 0.93, -0.16], [0.32, 1.42, 0.19]], 0.0095, { weigh: shirtWeight });
 lace("T-shirt", 96, 22, (u, v) => {
   const a = u * Math.PI * 2;
   const d = [Math.sin(a), 0, Math.cos(a)];
@@ -916,7 +919,8 @@ surface("Leggings", "leggings", cut(grown(0.0078), above(0.13), below(1.0)), [[-
 for (const s of [1, -1]) {
   const top = 0.7;
   const box = [[-0.02, -0.012, -0.1], [0.17, top + 0.012, 0.17]];
-  surface("Socks", "sock", cut(grown(0.006), (x) => 0.003 - x * s, below(top)), s > 0 ? box : mirrored(box), 0.0138);
+  surface("Socks", "sock", cut((x, y, z) => body(x, y, z) - lerp(0.0032, 0.006, Math.max(rise(y, 0.14, 0.4), rise(z, 0.075, 0.1))), // thin inside her boots
+     (x) => 0.003 - x * s, below(top)), s > 0 ? box : mirrored(box), 0.0138);
   lace("Socks", 60, 11, (u, v) => {
     const a = u * Math.PI * 2 * s;
     const c = [0.084, top - 0.012 + 0.04 * v, 0.004];
@@ -925,37 +929,164 @@ for (const s of [1, -1]) {
     return { p: [Math.max(0.003, p[0]) * s, p[1], p[2]], w: four(bodyWeight([p[0] * s, p[1], p[2]])) };
   });
 }
-// Lace-up boots: a rounder foot, on a sole
-const shoeShape = blend(0.03, footTop, limb([0.077, 0.03, -0.02], [0.082, 0.027, 0.126], 0.034, 0.0315, 1.22));
-const bootLeg = (s) => {
-  const f = (x, y, z) => Math.min(blend(0.02, leg, shoeShape)(Math.abs(x), y, z), body(x, y, z)) - 0.0085;
-  const box = [[-0.02, 0.055, -0.1], [0.15, 0.29, 0.1]];
-  surface("Boots", "shoe", cut(f, (x) => 0.003 - x * s, above(0.066), below(0.27)), s > 0 ? box : mirrored(box), 0.0105);
-  const top = [[-0.02, 0.255, -0.1], [0.15, 0.295, 0.1]];
-  surface("Boots", "ribbon", cut((x, y, z) => f(x, y, z) - 0.0016, (x) => 0.003 - x * s, above(0.264), below(0.277)), s > 0 ? top : mirrored(top), 0.0085);
-  const at = (x, y) => {
-    const p = Solid.onSurface(f, [x * s, y, 0.12 - 0.2 * clamp01((y - 0.06) / 0.3)], 8);
-    return V.add(p, V.mul(Solid.gradient(f, p), 0.001));
+// Boots: suede, laced at the front with satin ribbon, leather trim, scalloped
+// ruffles, and a high block heel. They are modelled the way she stands in them,
+// on her toes, and then put back into the pose of the skeleton, bone by bone.
+// The app reads HEEL to put her feet in that position.
+const HEEL = CLOTHES.Boots.heel;
+{
+  const [cosine, sine] = [Math.cos(HEEL.pitch), Math.sin(HEEL.pitch)];
+  const ANKLE = BONES["h:leftFoot"].slice(2); // y, z
+  const TOES = BONES["h:leftToes"].slice(2);
+  const GROUND = -0.007;
+  const tilt = ([y, z]) => [y * cosine - z * sine, y * sine + z * cosine];
+  const toesNow = tilt([TOES[0] - ANKLE[0], TOES[1] - ANKLE[1]]).map((v, i) => v + ANKLE[i] + (i ? 0 : HEEL.lift));
+  /** How much [shin, foot, toes] move a point. */
+  const share = ([, y, z], part) => {
+    if (part === "heel") return [0, 1, 0];
+    const shin = rise(y, 0.105, 0.16);
+    const toe = rise(z, toesNow[1] - 0.014, toesNow[1] + 0.014) * (1 - rise(y, 0.06, 0.09));
+    return [shin, (1 - shin) * (1 - toe), (1 - shin) * toe];
   };
-  for (let i = 0; i < 7; i++) for (const k of [1, -1]) {
-    const y = 0.078 + i * 0.026;
-    const pts = [0, 0.25, 0.5, 0.75, 1].map((t) => at(0.0765 + lerp(-0.013, 0.013, t) * k, y + 0.022 * t));
-    tube("Boots", "ribbon", pts, () => 0.0016, () => 0.0014, [0, 0, 1], (t) => four(bodyWeight(Solid.onSurface(body, curve(pts, t), 3))), 6, 6);
-    ellipsoid("Boots", "silver", pts[0], [0.003, 0.003, 0.003], `h:${s > 0 ? "left" : "right"}LowerLeg`, 5, 7);
-    parts[parts.length - 1].verts.forEach((v) => (v.w = four(bodyWeight(Solid.onSurface(body, v.p, 3)))));
+  /** From standing in heels to the pose of the skeleton. */
+  const unpose = (v, s, part) => {
+    const w = v.on ? [1, 0, 0] : share(v.p, part);
+    const [x, y, z] = v.p;
+    // y, z = M * rest + t, mixed like the skin of a model
+    const c = w[0] + w[2] + w[1] * cosine;
+    const k = w[1] * sine;
+    const t = [
+      w[0] * HEEL.lift + w[1] * (ANKLE[0] + HEEL.lift - ANKLE[0] * cosine + ANKLE[1] * sine) + w[2] * (toesNow[0] - TOES[0]),
+      w[1] * (ANKLE[1] - ANKLE[0] * sine - ANKLE[1] * cosine) + w[2] * (toesNow[1] - TOES[1]),
+    ];
+    const d = c * c + k * k;
+    const [a, b] = [y - t[0], z - t[1]];
+    const side = s > 0 ? "left" : "right";
+    const bones = v.on ? { [v.on]: 1 } : Object.fromEntries([[`h:${side}LowerLeg`, w[0]], [`h:${side}Foot`, w[1]], [`h:${side}Toes`, w[2]]].filter(([, n]) => n > 0.002));
+    return { ...v, p: [x * s, (c * a + k * b) / d, (c * b - k * a) / d], n: V.norm([v.n[0] * s, c * v.n[1] + k * v.n[2], c * v.n[2] - k * v.n[1]]), w: bones };
+  };
+  /** Add a part, drawn for her left foot, to both boots. on(L or R) names a loose bone it hangs on. */
+  const both = (material, verts, index, { part: which, on } = {}) => {
+    for (const s of [1, -1]) {
+      const flip = s > 0 ? index : index.flatMap((_, i) => (i % 3 ? [] : [index[i], index[i + 2], index[i + 1]]));
+      part("Boots", material, verts.map((v) => unpose(on ? { ...v, on: on(s > 0 ? "L" : "R") } : v, s, which)), flip);
+    }
+  };
+  /** Draw with grid() or tube(), then take the result for both boots. */
+  const draw = (material, make, options) => {
+    const from = parts.length;
+    make();
+    for (const p of parts.splice(from)) both(material, p.verts, p.index, options);
+  };
+  const solidPart = (material, field, box, step, options) => {
+    const m = Solid.mesh(field, box, step);
+    both(material, m.points.map((p, i) => ({ p, n: m.normals[i] })), m.index, options);
+  };
+
+  const inside = blend(0.024,
+    limb([0.0765, 0.0975, -0.008], [0.079, 0.0285, 0.046], 0.0335, 0.0225, 1.25),
+    limb([0.079, 0.021, 0.046], [0.0815, 0.0155, 0.102], 0.0232, 0.018, 1.66),
+    ball([0.076, 0.0975, -0.049], [0.0305, 0.036, 0.032]),
+    limb([0.076, 0.1745, -0.008], [0.076, 0.118, -0.01], 0.0345, 0.034),
+    (x, y, z) => leg(x, y - HEEL.lift, z) - 0.002,
+  );
+  // Upright walls where the shoe meets its sole
+  const upperPart = (x, y, z) => inside(x, Math.max(y, 0.006), z) - 0.0068;
+  const topEdge = (z) => 0.334 - 0.034 * rise(z, -0.005, 0.045); // dips towards the laces
+  solidPart("suede", cut(upperPart, above(GROUND + 0.004), below(0.088)), [[0.01, -0.02, -0.12], [0.15, 0.1, 0.15]], 0.0088);
+  solidPart("suede", cut((x, y, z) => upperPart(x, y, z) - 0.0004, above(0.082), (x, y, z) => y - topEdge(z)), [[0.01, 0.065, -0.12], [0.15, 0.355, 0.15]], 0.014);
+  solidPart("sole", cut((x, y, z) => upperPart(x, 0.0125, z) - 0.002, above(GROUND), below(GROUND + 0.006), (x, y, z) => 0.012 - z), [[0.01, -0.02, 0], [0.15, 0.015, 0.15]], 0.0068);
+  // Block heel and the leather panel above it
+  const block = blend(0.004, trunk([[GROUND - 0.02, 0.0185, 0.018, -0.056, 0.076], [0.02, 0.019, 0.019, -0.057, 0.076], [0.05, 0.0225, 0.0235, -0.058, 0.076], [0.085, 0.028, 0.03, -0.056, 0.076]]));
+  solidPart("leather", cut(block, above(GROUND), below(0.082)), [[0.035, -0.02, -0.1], [0.12, 0.1, -0.01]], 0.0068, { part: "heel" });
+  const panelTop = (z) => 0.172 - 0.075 * rise(z, -0.05, -0.012);
+  solidPart("leather", cut((x, y, z) => upperPart(x, y, z) - 0.0016, above(0.066), (x, y, z) => y - panelTop(z), (x, y, z) => z + 0.02), [[0.025, 0.05, -0.11], [0.13, 0.19, 0]], 0.009);
+
+  const toSurface = (p, lift, f = upperPart) => {
+    const q = Solid.onSurface(f, p, 8);
+    return V.add(q, V.mul(Solid.gradient(f, q), lift));
+  };
+  /** A flat band on the boot along points, `wide` across. */
+  const band = (material, pts, wide, lift, rows, repeat = 1) => draw(material, () => grid("Boots", material, rows, 3, (u, v) => {
+    const c = curve(pts, u);
+    const dir = V.norm(V.sub(curve(pts, Math.min(1, u + 0.02)), curve(pts, Math.max(0, u - 0.02))));
+    const n = Solid.gradient(upperPart, c);
+    const p = toSurface(V.add(c, V.mul(V.norm(V.cross(n, dir)), (v - 0.5) * wide)), lift);
+    return { p, n: Solid.gradient(upperPart, p), uv: [u * repeat, v] };
+  }));
+  const CX = 0.0775;
+  const frontLine = (k, y) => toSurface([CX + k, y, y > 0.13 ? 0.06 : lerp(0.1, 0.06, clamp01((y - 0.05) / 0.08))], 0);
+  // Leather trim beside the laces, then around the top
+  const around = (a) => {
+    const d = [Math.sin(a), 0, Math.cos(a)];
+    let y = 0.3;
+    let p;
+    for (let i = 0; i < 6; i++) {
+      p = V.add([CX, y, -0.006], V.mul(d, reach(upperPart, [CX, y, -0.006], d)));
+      y = topEdge(p[2]) - 0.0045;
+    }
+    return p;
+  };
+  const LACE = [0.068, 0.092, 0.12, 0.15, 0.18, 0.21, 0.24, 0.268];
+  for (const k of [1, -1]) {
+    const pts = [...LACE.map((y) => frontLine(0.0125 * k, y)), ...[0.5, 0.75, 1.1, 1.6, 2.1, 2.6, Math.PI].map((a) => around(a * k))];
+    band("trim", pts, 0.0105, 0.0012, 44, 46);
   }
-};
-for (const s of [1, -1]) {
-  const shoe = (x, y, z) => (x * s > 0 ? Math.min(shoeShape(Math.abs(x), y, z), body(x, y, z)) : 1) - 0.0075;
-  const box = [[-0.02, -0.02, -0.1], [0.16, 0.12, 0.18]];
-  const b = s > 0 ? box : mirrored(box);
-  surface("Boots", "shoe", cut(shoe, above(0.004), below(0.082), above(0.004)), b, 0.0105);
-  bootLeg(s);
-  surface("Boots", "sole", cut((x, y, z) => shoe(x, 0.026, z) - 0.003, above(-0.007), below(0.007)), b, 0.0105);
+  // Satin ribbon, crossed
+  for (let i = 0; i < 7; i++) for (const k of [1, -1]) {
+    const [y0, y1] = [LACE[i], LACE[i + 1]];
+    const pts = [0, 0.33, 0.67, 1].map((t) => frontLine(lerp(-0.0115, 0.0115, t) * k, lerp(y0, y1 - 0.004, t)));
+    band("satin", pts, 0.0058, 0.0021 + (k > 0 ? 0.0008 : 0), 5);
+  }
+  // The bow: two loops and two tails that swing
+  const knot = toSurface([CX, 0.272, 0.06], 0.005);
+  for (const k of [1, -1]) {
+    const lineUp = (list) => list.map(([x, y, z]) => V.add(knot, [x * k, y, z]));
+    const loop = lineUp([[0, 0, 0], [0.018, 0.012, 0.006], [0.034, 0.004, 0.004]]);
+    const tail = lineUp([[0.001, -0.002, 0.001], [0.01, -0.03, 0.008], [0.014, -0.062, 0.006]]);
+    const names = { loop: `BootLoop${k > 0 ? "A" : "B"}`, tail: `BootLace${k > 0 ? "A" : "B"}` };
+    for (const s of [1, -1]) {
+      const L = s > 0 ? "L" : "R";
+      const put = (list) => list.map(([x, y, z]) => [x * s, y - HEEL.lift, z]);
+      const shin = `h:${s > 0 ? "left" : "right"}LowerLeg`;
+      springs.push({ name: "BootBow", joints: chain(names.loop + L, shin, put([loop[0], loop[2]])), stiffness: 1.6, drag: 0.35, gravity: 0.06, radius: 0.003 });
+      springs.push({ name: "BootBow", joints: chain(names.tail + L, shin, put([tail[0], tail[2]])), stiffness: 0.6, drag: 0.3, gravity: 0.25, radius: 0.003 });
+    }
+    draw("satin", () => tube("Boots", "satin", loop, (t) => 0.0035 + 0.009 * Math.sin(Math.min(1, t * 1.15) * Math.PI * 0.75), (t) => 0.004 * Math.sqrt(1.02 - t * t), [0, 0, 1], () => ({}), 7, 8), { on: (L) => `${names.loop}${L}_0` });
+    draw("satin", () => tube("Boots", "satin", tail, (t) => 0.0032 + 0.003 * t, () => 0.0011, [0, 0, 1], () => ({}), 7, 6), { on: (L) => `${names.tail}${L}_0` });
+  }
+  draw("satin", () => ellipsoid("Boots", "satin", V.add(knot, [0, 0, 0.001]), [0.0055, 0.006, 0.0045], "x", 6, 8));
+  // Ruffles: small cut-out fans. `at` = middle of the seam, `along` = its direction, `out` = where the fan points
+  const fan = (at, side, out, up, r, cup) => draw("ruffle", () => {
+    const from = parts.length;
+    grid("Boots", "ruffle", 3, 8, (u, v) => {
+      const a = lerp(-1.75, 1.75, v);
+      const d = r * lerp(0.12, 1, u);
+      // Cupped, and rippled at the rim
+      const lift = r * (cup * u * u * Math.abs(Math.sin(a)) ** 1.5 + 0.1 * u * Math.cos(a * 4));
+      return { p: V.add(at, V.add(V.mul(side, Math.sin(a) * d), V.add(V.mul(out, Math.cos(a) * d + r * 0.18), V.mul(up, lift)))) };
+    });
+    parts[from].verts.forEach((q, i) => (q.uv = [(i % 9) / 8, Math.floor(i / 9) / 3]));
+  });
+  for (let i = 0; i < 11; i++) {
+    const a = 0.62 + ((Math.PI * 2 - 1.24) * i) / 10;
+    const p = around(a);
+    const side = V.norm(V.sub(around(a + 0.08), around(a - 0.08)));
+    const n = Solid.gradient(upperPart, p);
+    fan(V.add(p, V.add(V.mul(n, 0.002), [0, 0.003, 0])), side, V.norm([n[0] * 0.55, 1, n[2] * 0.55]), n, 0.02, 0.5);
+  }
+  for (const k of [1, -1]) for (let i = 0; i < 4; i++) {
+    const [y, z] = [0.078 + 0.026 * i, -0.0205 - 0.009 * i];
+    const p = toSurface([0.076 + 0.045 * k, y, z], 0.0022);
+    const n = Solid.gradient(upperPart, p);
+    const seam = V.norm([0, 1, -0.35]);
+    const front = V.norm(V.cross(seam, n));
+    fan(p, seam, V.mul(front, front[2] > 0 ? 1 : -1), n, 0.015, 0.2);
+  }
 }
 
 // Dress: fitted top, puff sleeves, sash, and a skirt that hangs on its own bones
-surface("Dress", "dress", cut(loose(0.05, 0.008), above(1.0), within(0.165), neckline(0.088, 0.09)), [[-0.18, 0.98, -0.14], [0.18, 1.4, 0.16]], 0.0115);
+surface("Dress", "dress", cut(loose(0.05, 0.008), above(1.0), within(0.165), neckline(0.088, 0.09)), [[-0.18, 0.98, -0.14], [0.18, 1.4, 0.18]], 0.0129);
 surface("Dress", "ribbon", cut(grown(0.0125), above(1.01), below(1.062)), [[-0.16, 0.99, -0.13], [0.16, 1.08, 0.13]], 0.0115);
 for (const s of [1, -1]) {
   const box = [[0.12, 1.23, -0.09], [0.29, 1.4, 0.08]];
@@ -998,11 +1129,11 @@ for (const front of [1, -1]) lace("Dress", 40, 8, (u, v) => {
   return { p: V.add(p, V.mul(n, v < 0.2 ? 0.0012 : 0.0035)), w: four(bodyWeight(p)) };
 });
 // Laced panel at the front
-surface("Dress", "wine", cut((x, y, z) => dressTop(x, y, z) - 0.0016, (x, y) => Math.abs(x) - lerp(0.02, 0.034, clamp01((y - 1.06) / 0.2)), above(1.055), below(1.262), (x, y, z) => 0.02 - z), [[-0.045, 1.04, 0.01], [0.045, 1.28, 0.15]], 0.0085);
+surface("Dress", "wine", cut((x, y, z) => dressTop(x, y, z) - 0.0016, (x, y) => Math.abs(x) - lerp(0.02, 0.034, clamp01((y - 1.06) / 0.2)), above(1.055), below(1.262), (x, y, z) => 0.02 - z), [[-0.045, 1.04, 0.01], [0.045, 1.28, 0.18]], 0.0085);
 for (const s of [1, -1]) for (const [x0, x1] of [[0.048, 0.062], [0.075, 0.1]]) {
   const pts = [1.063, 1.09, 1.12, 1.15, 1.18, 1.21, 1.235].map((y, i) => {
     const p = Solid.onSurface(dressTop, [lerp(x0, x1, i / 6) * s, y, 0.09], 8);
-    return V.add(p, V.mul(Solid.gradient(dressTop, p), 0.0006));
+    return V.add(p, V.mul(Solid.gradient(dressTop, p), 0.0017));
   });
   tube("Dress", "wine", pts, () => 0.0017, () => 0.0014, [0, 0, 1], (t) => four(bodyWeight(Solid.onSurface(body, curve(pts, t), 3))), 18, 6);
 }
@@ -1024,7 +1155,7 @@ for (const s of [1, -1]) for (const [x0, x1] of [[0.048, 0.062], [0.075, 0.1]]) 
   const LEVELS = [0.85, 0.765, 0.67, 0.57, 0.47, 0.365]; // skirt bones, top to hem
   const COUNT = 16;
   // Half width, half depth and z of the skirt at each height
-  const SHAPE = [[1.045, 0.114, 0.081, 0.003], [1.0, 0.134, 0.101, -0.003], [0.94, 0.174, 0.142, -0.014], [0.86, 0.2, 0.17, -0.018], [0.74, 0.224, 0.185, -0.005], [0.555, 0.262, 0.228, 0], [0.34, 0.305, 0.27, 0]];
+  const SHAPE = [[1.045, 0.114, 0.081, 0.003], [1.0, 0.131, 0.095, -0.001], [0.94, 0.161, 0.115, -0.009], [0.87, 0.178, 0.13, -0.014], [0.74, 0.202, 0.154, -0.009], [0.555, 0.248, 0.205, -0.002], [0.34, 0.302, 0.262, 0]];
   const at = (y) => {
     let i = 0;
     while (i < SHAPE.length - 2 && y < SHAPE[i + 1][0]) i++;
@@ -1034,9 +1165,7 @@ for (const s of [1, -1]) for (const [x0, x1] of [[0.048, 0.062], [0.075, 0.1]]) 
   const point = (y, a, grow = 0) => {
     const [rx, rz, z] = at(y);
     const pleat = 1 + 0.035 * clamp01((1.0 - y) / 0.3) * Math.cos(a * 24);
-    // Bustle: fuller at the back, below the waist
-    const back = 0.055 * Math.max(0, -Math.cos(a)) ** 1.5 * rise(-y, -1.03, -0.93) * (1 - 0.75 * rise(-y, -0.86, -0.6));
-    return [Math.sin(a) * (rx * pleat + grow), y, z + Math.cos(a) * (rz * pleat + grow) - back];
+    return [Math.sin(a) * (rx * pleat + grow), y, z + Math.cos(a) * (rz * pleat + grow)];
   };
   const chains = Array.from({ length: COUNT }, (_, i) => {
     const a = (i / COUNT) * Math.PI * 2;
@@ -1078,7 +1207,7 @@ for (const s of [1, -1]) for (const [x0, x1] of [[0.048, 0.062], [0.075, 0.1]]) 
     return four(w);
   };
   // Outside, over the hem and back up inside, so it looks right from below too.
-  const skirt = (material, y0, y1, grow, rows) => grid("Dress", material, rows * 2, 120, (u, v) => {
+  const skirt = (material, y0, y1, grow, rows) => grid("Dress", material, rows * 2, 112, (u, v) => {
     const inside = u > 0.5;
     const y = lerp(y0, y1, inside ? 2 - 2 * u : 2 * u);
     const a = v * Math.PI * 2;
@@ -1097,19 +1226,19 @@ for (const s of [1, -1]) for (const [x0, x1] of [[0.048, 0.062], [0.075, 0.1]]) 
   skirt("ribbon", 0.503, 0.493, 0.002, 1);
   skirt("dress", 0.505, 0.385, -0.002, 4);
   fall(0.4, 0.335, 0.001, 0.006);
-  // A large bow on the bustle
-  const y = 0.965;
-  const mid = point(y, Math.PI, 0.008);
+  // A flat bow at the back of the sash
+  const y = 1.034;
+  const mid = V.add(Solid.onSurface(grown(0.0125), [0, y, -0.1]), [0, 0, -0.004]);
   for (const s of [1, -1]) {
     const L = s > 0 ? "L" : "R";
-    const loop = [[0, 0, 0], [0.045 * s, 0.018, -0.022], [0.092 * s, 0.002, -0.004]].map((p) => V.add(mid, p));
-    const names = chain("BustleLoop" + L, "h:hips", [loop[0], loop[2]]);
-    springs.push({ name: "BustleLoop", joints: names, stiffness: 1.6, drag: 0.35, gravity: 0.05, radius: 0.006 });
-    tube("Dress", "ribbon", loop, (t) => 0.01 + 0.026 * Math.sin(Math.min(1, t * 1.15) * Math.PI * 0.75), (t) => 0.012 * Math.sqrt(1.02 - t * t), [0, 0, -1], () => solid(names[0]), 10, 14);
-    const tail = [0.965, 0.9, 0.82, 0.73].map((h, i) => V.add(point(h, Math.PI + 0.05 * i * s, 0.012), [0.02 * s, 0, 0]));
-    tube("Dress", "ribbon", tail, (t) => 0.01 + 0.013 * t, () => 0.0028, [0, 0, -1], (t) => weight(lerp(0.965, 0.73, t), Math.PI + 0.1 * s), 14, 10);
+    const loop = [[0, 0, 0], [0.034 * s, 0.013, -0.006], [0.066 * s, 0.002, 0.008]].map((p) => V.add(mid, p));
+    const names = chain("SashBow" + L, "h:hips", [loop[0], loop[2]]);
+    springs.push({ name: "SashBow", joints: names, stiffness: 1.6, drag: 0.35, gravity: 0.05, radius: 0.006 });
+    tube("Dress", "ribbon", loop, (t) => 0.008 + 0.019 * Math.sin(Math.min(1, t * 1.15) * Math.PI * 0.75), (t) => 0.008 * Math.sqrt(1.02 - t * t), [0, 0, -1], () => solid(names[0]), 10, 14);
+    const tail = [1.03, 0.97, 0.89, 0.8].map((h, i) => V.add(i ? point(h, Math.PI + 0.04 * i * s, 0.006) : mid, [0.006 * (i + 1) * s, 0, 0]));
+    tube("Dress", "ribbon", tail, (t) => 0.008 + 0.01 * t, () => 0.0024, [0, 0, -1], (t) => weight(lerp(1.03, 0.8, t), Math.PI + 0.1 * s), 14, 10);
   }
-  ellipsoid("Dress", "ribbon", V.add(mid, [0, 0, -0.008]), [0.017, 0.02, 0.014], "h:hips", 10, 14);
+  ellipsoid("Dress", "ribbon", V.add(mid, [0, 0, -0.004]), [0.012, 0.014, 0.009], "h:hips", 10, 14);
 }
 
 // Bow with a silver cross, on the neckline; its loops and tails hang loose
@@ -1254,6 +1383,27 @@ const lacePicture = png(256, 384, (u, v) => {
   on *= ease(inside / 0.05);
   return [30, 25, 35, 255 * clamp01(on)];
 });
+// Leather edging: a stitched line on each side of a row of small punched holes.
+const trimPicture = png(64, 64, (u, v) => {
+  if (((u - 0.5) / 0.17) ** 2 + ((v - 0.5) / 0.1) ** 2 < 1) return [4, 4, 5];
+  if (Math.min(Math.abs(v - 0.14), Math.abs(v - 0.86)) < 0.035 && Math.abs(u - 0.5) < 0.32) return [92, 86, 98];
+  return [25, 23, 28];
+});
+/** Polished leather and satin: a soft window of light, looked up by the direction of the surface. */
+const glossPicture = png(128, 128, (u, v) => {
+  const [x, y] = [u * 2 - 1, 1 - v * 2];
+  const spot = (cx, cy, rx, ry) => Math.exp(-(((x - cx) / rx) ** 2) - ((y - cy) / ry) ** 2);
+  const g = 255 * Math.min(1, 0.9 * spot(-0.42, 0.42, 0.17, 0.4) + 0.45 * spot(0.68, 0.1, 0.12, 0.5) + 0.12 * spot(0, 0.6, 0.7, 0.35));
+  return [g, g, g];
+});
+// One fan of the ruffles on the boots: u across, v from its seam to the rim.
+const rufflePicture = png(192, 128, (u, v) => {
+  const rim = 0.93 + 0.05 * Math.sqrt(Math.abs(Math.sin(Math.PI * u * 9)));
+  let on = v < rim;
+  for (let i = 0; i < 5; i++) if (((u - (i + 0.5) / 5) / 0.055) ** 2 + ((v - 0.58) / 0.17) ** 2 < 1) on = false;
+  for (let i = 0; i < 9; i++) if (((u - (i + 0.5) / 9) / 0.017) ** 2 + ((v - 0.87) / 0.03) ** 2 < 1) on = false;
+  return [...(v > 0.8 ? [58, 53, 63] : [40, 36, 44]), on ? 255 : 0];
+});
 const MATERIALS = {
   skin: { c: "#fbe9e2", shade: "#d9a79c", outline: "#7d5058", soft: true },
   hair: { c: "#2b2635", shade: "#15121c", outline: "#060508", rim: 0.3 },
@@ -1271,7 +1421,11 @@ const MATERIALS = {
   ivory: { c: "#f6ecdc", shade: "#c9b49a" },
   cord: { c: "#17141b", flat: true },
   silver: { c: "#e4e6ee", shade: "#8b8fa3", outline: "#33353f", thin: true },
-  shoe: { c: "#26222b", shade: "#121015", outline: "#050406", rim: 0.25 },
+  suede: { c: "#2d2930", shade: "#19161c", outline: "#060507" },
+  leather: { c: "#19171c", shade: "#0b0a0d", outline: "#040305", gloss: 0.5, thin: true },
+  trim: { c: "#ffffff", shade: "#8a8590", picture: trimPicture, gloss: 0.5 },
+  satin: { c: "#3d3745", shade: "#1c1822", outline: "#08070a", gloss: 0.4, thin: true },
+  ruffle: { c: "#ffffff", shade: "#c0bac6", picture: rufflePicture, holes: true },
   sole: { c: "#17141a", shade: "#0c0a0e", outline: "#050406" },
   lace: { c: "#ffffff", shade: "#ffffff", picture: lacePicture, see: true },
   face: { c: "#ffffff", shade: "#dcaea4", soft: true, picture: facePicture },
@@ -1284,7 +1438,7 @@ const MATERIALS = {
   blush: { c: "#e8708a", flat: true, alpha: 0.38 },
 };
 const matNames = Object.keys(MATERIALS);
-const pictures = matNames.filter((n) => MATERIALS[n].picture);
+const pictures = [...matNames.filter((n) => MATERIALS[n].picture), "gloss"];
 const materials = matNames.map((name) => {
   const m = MATERIALS[name];
   const c = linear(m.c);
@@ -1292,7 +1446,8 @@ const materials = matNames.map((name) => {
     name,
     pbrMetallicRoughness: { baseColorFactor: [...c, m.alpha || 1], ...(m.picture ? { baseColorTexture: { index: pictures.indexOf(name) } } : {}), metallicFactor: 0, roughnessFactor: 1 },
     ...(m.alpha || m.see ? { alphaMode: "BLEND" } : {}),
-    ...(m.see ? { doubleSided: true } : {}),
+    ...(m.holes ? { alphaMode: "MASK", alphaCutoff: 0.45 } : {}),
+    ...(m.see || m.holes ? { doubleSided: true } : {}),
     extensions: {
       KHR_materials_unlit: {},
       VRMC_materials_mtoon: {
@@ -1303,6 +1458,7 @@ const materials = matNames.map((name) => {
         shadingShiftFactor: m.flat ? 0 : m.soft ? -0.3 : -0.1,
         shadingToonyFactor: m.soft ? 0.35 : 0.88,
         giEqualizationFactor: 0.9,
+        ...(m.gloss ? { matcapFactor: [m.gloss, m.gloss, m.gloss], matcapTexture: { index: pictures.indexOf("gloss") }, rimLightingMixFactor: 1 } : {}),
         ...(m.rim ? { parametricRimColorFactor: [m.rim, m.rim, m.rim], parametricRimFresnelPowerFactor: 4, parametricRimLiftFactor: 0, rimLightingMixFactor: 1 } : {}),
         ...(m.outline ? { outlineWidthMode: "worldCoordinates", outlineWidthFactor: m.thin ? 0.0005 : 0.0016, outlineColorFactor: linear(m.outline), outlineLightingMixFactor: 0 } : { outlineWidthMode: "none" }),
       },
@@ -1441,9 +1597,9 @@ const json = {
   nodes,
   meshes,
   materials,
-  images: pictures.map((n) => ({ name: n, mimeType: "image/png", bufferView: blob(MATERIALS[n].picture) })),
+  images: pictures.map((n) => ({ name: n, mimeType: "image/png", bufferView: blob(n === "gloss" ? glossPicture : MATERIALS[n].picture) })),
   samplers: [{ magFilter: 9729, minFilter: 9987, wrapS: 33071, wrapT: 33071 }, { magFilter: 9729, minFilter: 9987, wrapS: 10497, wrapT: 33071 }],
-  textures: pictures.map((n, i) => ({ source: i, sampler: n === "lace" ? 1 : 0 })),
+  textures: pictures.map((n, i) => ({ source: i, sampler: n === "lace" || n === "trim" ? 1 : 0 })),
   skins: [{ joints: boneNames.map(boneId), skeleton: 0, inverseBindMatrices: accessor(inverse, "MAT4", 5126) }],
   accessors,
   bufferViews,

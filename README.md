@@ -75,7 +75,9 @@ a complete body with plain underwear, and her clothes are separate pieces over
 it: right-click → **Clothes** takes each one off or puts it on. Any model can have
 that menu: give the node of a piece of clothing the glTF extra
 `"clothing": { "covers": ["top"], "on": true }`. Putting a piece on takes off the
-ones that cover the same part.
+ones that cover the same part. Shoes with a heel can add
+`"heel": { "pitch": 0.55, "lift": 0.0445 }`: how far they tip her foot (radians) and
+raise her (metres). She stands and walks on her toes while she wears them.
 
 ## Using her
 
