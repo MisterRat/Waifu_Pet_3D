@@ -1,0 +1,91 @@
+{
+  "name": "waifu-pet-3d",
+  "version": "0.6.2",
+  "description": "3D VRM desktop pet with OpenAI-compatible chat, voice and proactive companionship",
+  "author": "MisterRat",
+  "private": true,
+  "license": "SEE LICENSE IN LICENSE",
+  "main": "main.js",
+  "scripts": {
+    "postinstall": "node scripts/copy-vendor.js",
+    "start": "electron .",
+    "test": "node tests/run.js && node tests/ipc-test.js",
+    "dist": "electron-builder --win portable --x64",
+    "model": "node scripts/make-model.js"
+  },
+  "overrides": {
+    "gh-pages": "^6.3.0"
+  },
+  "dependencies": {
+    "@huggingface/transformers": "4.3.1"
+  },
+  "allowScripts": {
+    "onnxruntime-node": true,
+    "electron-winstaller": false,
+    "protobufjs": false,
+    "esbuild": true
+  },
+  "devDependencies": {
+    "@pixiv/three-vrm": "^3.7.0",
+    "@pixiv/three-vrm-animation": "^3.7.0",
+    "@ricky0123/vad-web": "^0.0.29",
+    "electron": "^44.5.1",
+    "electron-builder": "^26.0.0",
+    "esbuild": "^0.28.2",
+    "three": "^0.188.0"
+  },
+  "build": {
+    "appId": "com.waifupet3d.desktop",
+    "productName": "Waifu Pet 3D",
+    "asar": true,
+    "npmRebuild": false,
+    "compression": "normal",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "ipc.js",
+      "server.js",
+      "settings.js",
+      "history.js",
+      "models.js",
+      "vrmInfo.js",
+      "extractContent.js",
+      "speechText.js",
+      "stt.js",
+      "stt-worker.js",
+      "preload.js",
+      "fullscreen.js",
+      "proactive.js",
+      "renderer/**/*",
+      "chat/**/*",
+      "vendor/**/*",
+      "assets/**/*",
+      "models/Mochi/**/*",
+      "!node_modules/onnxruntime-web/**",
+      "!node_modules/onnxruntime-node/bin/napi-v6/darwin/**",
+      "!node_modules/onnxruntime-node/bin/napi-v6/linux/**",
+      "!node_modules/onnxruntime-node/bin/napi-v6/win32/arm64/**"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "assets/icon.png"
+    },
+    "portable": {
+      "artifactName": "WaifuPet3D.exe"
+    },
+    "asarUnpack": [
+      "node_modules/onnxruntime-node/**",
+      "node_modules/sharp/**",
+      "node_modules/@img/**"
+    ]
+  }
+}
